@@ -1,0 +1,25 @@
+/* Broadcast-style scoreboard with accessible light and dark surfaces. */
+:root { --bg:#f1f4f8; --surface:#fff; --text:#132237; --text-muted:#51637a; --border:#d3dce6; --border-strong:#97a9bb; --accent:#075d78; --accent-fg:white; --fill:#eaf0f5; --radius:10px; --font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; --font-display:var(--font); }
+@media(prefers-color-scheme:dark){:root{--bg:#0e1722;--surface:#172433;--text:#edf4fa;--text-muted:#b0c1d1;--border:#334558;--border-strong:#64798f;--accent:#65d2e8;--accent-fg:#10202e;--fill:#233344}}
+.top {background:#112233;color:#f6fafc;border-bottom:3px solid #38b7c4}
+.top .brand,.top .nav a{color:#e7f1f7}
+.top .nav a[aria-current=page]{color:white;border-color:#52d5d1;background:#254357}
+.brand,h1,h2,.actual-score{letter-spacing:-.035em}
+.schedule-head {padding:clamp(16px,3vw,32px);background:linear-gradient(110deg,#13283d,#16495e);color:#fff;border:1px solid #24465a;border-radius:var(--radius)}
+.schedule-league {font-weight:750;color:#85e3df;letter-spacing:.09em;text-transform:uppercase}
+.game {background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 2px 6px rgba(14,33,52,.07)}
+.game:hover,.game:focus-visible {border-color:var(--accent);box-shadow:0 4px 16px rgba(14,33,52,.11)}
+.game .actual-score{font:700 1.4rem/1.15 var(--font);font-variant-numeric:tabular-nums}
+.game .game-status.live{background:#d3f4e7;color:#145c43}
+.game .game-status.final{background:var(--fill);color:var(--text)}
+#score-status {display:table;margin:12px auto 0 max(16px,calc((100% - 1148px)/2));padding:6px 11px;border:1px solid var(--border);border-radius:99px;background:var(--surface);color:var(--text-muted);font:600 .78rem/1.25 var(--font);font-variant-numeric:tabular-nums;white-space:nowrap}
+#score-status[hidden]{display:none}
+#score-status::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--border-strong)}
+#score-status[data-state=ready]::before{background:#20906b}
+#score-status[data-state=stale]::before{background:#b8770c}
+@media(max-width:700px){.top-in{flex-wrap:wrap}.top .nav{max-width:100%;overflow-x:auto;scrollbar-width:thin}.schedule-head{padding:16px}.games{grid-template-columns:minmax(0,1fr)}}
+
+.top .brand {display:inline-flex;align-items:center;gap:9px}
+.top .brand::before {content:"";width:23px;height:23px;background:url("icon.svg") center/contain no-repeat}
+.schedule-projections:hover {background:#214c61}
+.sides th,.sides td {font-variant-numeric:tabular-nums}
