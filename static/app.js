@@ -46,7 +46,95 @@ function request(path) {
   return pending;
 }
 // Returns cached data at once when there is any; stale entries are refreshed in the background.
-function api(path) {
+// Fast scoreboard updates use a small feed shared by viewers of the same slate.
+const scoreSync = { key: '', hash: '', events: {}, checked: 0, stale: false, timer: 0, epoch: 0, busy: false };
+const scoreStatus = document.getElementById('score-status');
+function scoreScope(path, data) {
+  let league, day;
+  if (/^nba\/day(?:\?|$)/.test(path)) { league = 'nba'; day = data.day; }
+  else if (/^nba\/game\//.test(path)) { league = 'nba'; day = data.day; }
+  else if (/^football\/(league|match)\//.test(path)) {
+    league = data.league;
+    if (data.date) {
+      const parts = new Intl.DateTimeFormat('en-US', {year:'numeric',month:'2-digit',day:'2-digit',timeZone:'America/New_York'}).formatToParts(new Date(data.date));
+      const p = Object.fromEntries(parts.map(part => [part.type,part.value]));
+      day = [p.year,p.month,p.day].join('-');
+    }
+  } else return '';
+  if (day && Math.abs(Date.now() - Date.parse(day + 'T12:00Z')) > 30 * 86400000) return '';
+  return league ? 'api/live-scores/' + encodeURIComponent(league) + (day ? '?day=' + encodeURIComponent(day) : '') : '';
+}
+function updateIndicator() {
+  if (!scoreStatus) return;
+  scoreStatus.hidden = !scoreSync.key;
+  const time = scoreSync.checked ? new Date(scoreSync.checked * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '';
+  scoreStatus.dataset.state = scoreSync.stale ? 'stale' : time ? 'ready' : 'checking';
+  scoreStatus.textContent = scoreSync.stale ? (time ? 'Feed delayed · last check ' + time : 'Score feed unavailable') : time ? 'Scores checked ' + time : 'Checking scores…';
+}
+function stopScores() {
+  clearTimeout(scoreSync.timer);
+  Object.assign(scoreSync, {key:'', hash:'', events:{}, checked:0, stale:false, busy:false, epoch:scoreSync.epoch + 1});
+  updateIndicator();
+}
+async function pollScores() {
+  if (!scoreSync.key || scoreSync.busy || document.hidden || scoreSync.hash !== location.hash) return;
+  clearTimeout(scoreSync.timer);
+  const epoch = scoreSync.epoch;
+  scoreSync.busy = true;
+  const abort = new AbortController(), deadline = setTimeout(() => abort.abort(), 9000);
+  try {
+    const r = await fetch(scoreSync.key, {cache:'no-store',signal:abort.signal});
+    if (!r.ok) throw Error('score feed');
+    const feed = await r.json();
+    if (epoch !== scoreSync.epoch || location.hash !== scoreSync.hash) return;
+    const before = JSON.stringify(scoreSync.events);
+    scoreSync.stale = feed.stale;
+    if (feed.checked_at) {
+      scoreSync.checked = feed.checked_at;
+      scoreSync.events = feed.events;
+      if (JSON.stringify(feed.events) !== before) await route(true);
+    }
+  } catch { if (epoch === scoreSync.epoch) scoreSync.stale = true; }
+  finally {
+    clearTimeout(deadline);
+    if (epoch === scoreSync.epoch) {
+      scoreSync.busy = false;
+      updateIndicator();
+      const playing = Object.values(scoreSync.events).some(g => g.state === 'in');
+      scoreSync.timer = setTimeout(pollScores, scoreSync.stale ? 30000 : playing ? 15000 : 60000);
+    }
+  }
+}
+function withScore(row, football) {
+  const fresh = scoreSync.events[row.id];
+  if (!fresh || (row.completed && !fresh.completed) || (row.state === 'in' && fresh.state === 'pre')) return row;
+  const s = fresh.score;
+  const score = s ? (football ? [s.home,s.away] : s) : fresh.state === 'pre' ? null : row.score;
+  return {...row, ...fresh, score};
+}
+async function api(path) {
+  const hash = location.hash, data = await cachedApi(path);
+  if (hash !== location.hash) return data;
+  if (hash && !/^#\/(?:nba\/(?:games|game)(?:[/?]|$)|football(?:[/?]|$))/.test(hash)) return data;
+  const key = scoreScope(path, data);
+  if (!key) return data;
+  if (scoreSync.key !== key || scoreSync.hash !== hash) {
+    stopScores(); scoreSync.key = key; scoreSync.hash = hash;
+    updateIndicator(); scoreSync.timer = setTimeout(pollScores, 0);
+  }
+  if (Array.isArray(data.games)) return {...data, games:data.games.map(g => withScore(g,false))};
+  if (Array.isArray(data.upcoming) && Array.isArray(data.recent)) {
+    const upcoming = data.upcoming.map(g => withScore(g,true));
+    const recent = new Map(data.recent.map(g => [g.id,withScore(g,true)]));
+    for (const g of upcoming) if (g.completed) recent.set(g.id,g);
+    return {...data, upcoming:upcoming.filter(g=>!g.completed), recent:[...recent.values()].sort((a,b) => b.date.localeCompare(a.date))};
+  }
+  return withScore(data,path.startsWith('football/'));
+}
+window.addEventListener('hashchange', stopScores);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollScores(); });
+window.addEventListener('online', pollScores);
+function cachedApi(path) {
   const hit = cache.get(path);
   if (hit && hit.data) {
     if (Date.now() - hit.at > FRESH_MS) request(path).then(() => rerender(path)).catch(() => {});
@@ -110,8 +198,19 @@ function probAtLeast(mean, variance, n) {
 }
 
 // ---------- shared pieces ----------
+function matchupScore(game, actual, forecast, forecastLabel) {
+  const showingScore = actual && (game.completed || game.state === 'in');
+  const label = showingScore ? (game.completed ? 'Final score' : game.status || 'Live score') : forecastLabel;
+  const primary = showingScore ? actual : forecast;
+  const secondary = showingScore && forecast ? forecastLabel + ' · ' + forecast.join(' – ') : dateTimeFmt(game.date);
+  return `<div class="mu-score"><div class="lbl">${esc(label)}</div>
+    <div class="big">${primary ? esc(primary.join(' – ')) : '–'}</div>
+    <div class="act muted">${esc(secondary)}</div></div>`;
+}
+
 function sourceNote(g) {
   if (!g.pred) return '';
+  if (g.source === 'live' && g.state !== 'pre') return 'Pre-game projection.';
   if (g.source === 'live') return 'Prediction updates until tip-off as injuries and results come in.';
   if (g.source === 'locked') return `Prediction locked before tip-off (${dateTimeFmt(g.locked_at)}).`;
   return 'Back-tested: rebuilt using only games played before this one.';
@@ -321,6 +420,7 @@ async function viewGame(id, token) {
   const g = await api('nba/game/' + id);
   if (token !== navToken) return;
   const p = g.pred, d = g.detail, done = g.completed;
+  const boxReady = done && d && ['away', 'home'].every(side => d.players[side].some(line => line.played));
   const favHome = p && p.p_home >= 0.5;
   const fav = p ? (favHome ? g.home : g.away) : null;
   const rest = (n) => (n == null ? 'season opener' : n === 0 ? 'second night of a back-to-back' : `${n} day${n > 1 ? 's' : ''} of rest`);
@@ -342,11 +442,7 @@ async function viewGame(id, token) {
     <section class="matchup" aria-label="Matchup">
       <div class="mu-grid">
         <div class="mu-team">${logo(g.away, 56)}<span class="nm">${esc(g.away.name)}</span><span class="muted small">${esc(g.away.record || '')} · away</span></div>
-        <div class="mu-score">
-          <div class="lbl">${p ? 'Predicted score' : esc(g.status || '')}</div>
-          <div class="big">${p ? `${Math.round(p.away_pts)} – ${Math.round(p.home_pts)}` : '–'}</div>
-          ${g.score ? `<div class="act">${done ? 'Final' : esc(g.status)}: <b>${g.score.away} – ${g.score.home}</b></div>` : `<div class="act muted">${dateTimeFmt(g.date)}</div>`}
-        </div>
+        ${matchupScore(g, g.score && [g.score.away, g.score.home], p && [Math.round(p.away_pts), Math.round(p.home_pts)], 'Predicted score')}
         <div class="mu-team">${logo(g.home, 56)}<span class="nm">${esc(g.home.name)}</span><span class="muted small">${esc(g.home.record || '')} · home</span></div>
       </div>
       ${p ? probBar(p.p_home, g.away.name, g.home.name) : ''}
@@ -359,8 +455,8 @@ async function viewGame(id, token) {
         ${!done ? `<div class="wide"><dt>${esc(g.away.abbr)} injuries</dt><dd>${outList('away')}</dd></div><div class="wide"><dt>${esc(g.home.abbr)} injuries</dt><dd>${outList('home')}</dd></div>` : ''}
       </dl>` : ''}
     </section>
-    <p class="muted small" style="margin-top:8px">${sourceNote(g)} ${done ? 'Each cell shows the actual figure with the projection beneath it.' : 'Each cell shows the projection with the likely range (8 in 10 games) beneath it.'}</p>
-    ${d ? boxTable(g.away, d.players.away, done) + boxTable(g.home, d.players.home, done) : '<p class="empty">No player projections for this game.</p>'}`;
+    <p class="muted small" style="margin-top:8px">${sourceNote(g)} ${boxReady ? 'Each cell shows the actual figure with the projection beneath it.' : done ? 'Final score received. Player results are pending.' : 'Each cell shows the projection with the likely range (8 in 10 games) beneath it.'}</p>
+    ${d ? boxTable(g.away, d.players.away, boxReady) + boxTable(g.home, d.players.home, boxReady) : '<p class="empty">No player projections for this game.</p>'}`;
 }
 
 // ---------- NBA: players (daily projections + search) ----------
@@ -923,6 +1019,8 @@ function fxRow(m) {
   if (m.completed && sc) {
     const o = sc[0] > sc[1] ? 'home' : sc[0] < sc[1] ? 'away' : 'draw';
     right = `<b>${sc[0]} – ${sc[1]}</b>${p ? `<br><span class="small ${o === fav ? 'good' : 'bad'}">${o === fav ? 'called' : 'missed'}</span>` : ''}`;
+  } else if (m.state === 'in' && sc) {
+    right = `<b class="actual-score">${sc[0]} – ${sc[1]}</b><br><span class="game-status live">Live</span>`;
   } else if (p) right = `<b>${p.scores[0].home} – ${p.scores[0].away}</b><br><span class="small muted">most likely</span>`;
   const tm = (t, side) => `<span class="${fav === side ? 'fav' : ''}">${t.logo ? `<img src="${img(t.logo, 40)}" alt="" width="18" height="18" loading="lazy">` : ''}${esc(t.name)}</span>`;
   return `<li><a href="#/football/match/${m.id}">
@@ -985,8 +1083,7 @@ async function viewMatch(id, token) {
     <h1 class="skip">${esc(m.home.name)} v ${esc(m.away.name)}</h1>
     <section class="matchup" aria-label="Match">
       <div class="mu-grid">${side('home')}
-        <div class="mu-score"><div class="lbl">${p ? 'Expected goals' : ''}</div><div class="big">${p ? `${p.xg_home.toFixed(1)} – ${p.xg_away.toFixed(1)}` : '–'}</div>
-          ${sc ? `<div class="act">${esc(m.status || '')}: <b>${sc[0]} – ${sc[1]}</b></div>` : `<div class="act muted">${dateTimeFmt(m.date)}</div>`}</div>
+        ${matchupScore(m, sc, p && [p.xg_home.toFixed(1), p.xg_away.toFixed(1)], 'Expected goals')}
         ${side('away')}</div>
       ${p ? `<div class="prob"><div class="bar" role="img" aria-label="Home ${pct(p.p_home)}, draw ${pct(p.p_draw)}, away ${pct(p.p_away)}"><i class="on" style="width:${p.p_home * 100}%"></i><i class="mid" style="width:${p.p_draw * 100}%"></i><i style="width:${p.p_away * 100}%"></i></div>
         <div class="prob-l"><span>${esc(m.home.name)} <b>${pct(p.p_home)}</b></span><span>Draw <b>${pct(p.p_draw)}</b></span><span><b>${pct(p.p_away)}</b> ${esc(m.away.name)}</span></div></div>
@@ -997,7 +1094,7 @@ async function viewMatch(id, token) {
         ${m.venue ? `<div><dt>Venue</dt><dd>${esc(m.venue)}</dd></div>` : ''}
       </dl>` : '<p class="muted">Not enough history to predict this match.</p>'}
     </section>
-    <p class="muted small" style="margin-top:8px">${m.completed ? 'Back-tested: rebuilt using only matches played before this one.' : 'Based on results over the last two seasons, with recent matches counting most.'}</p>
+    <p class="muted small" style="margin-top:8px">${m.source === 'backtest' ? 'Back-tested: rebuilt using only matches played before this one.' : 'Based on results over the last two seasons, with recent matches counting most.'}</p>
     ${m.players ? `<h2>Who scores?</h2><p class="muted">Each player's share of his team's expected goals, from his goals, shots and playing time this season. Line-ups are not known in advance, so regular starters are assumed to play.</p><div class="cols">${scorers('home')}${scorers('away')}</div>` : ''}
     <h2>Form</h2><div class="cols">${form('home')}${form('away')}</div>`;
 }
@@ -1069,8 +1166,8 @@ function stamp(t) {
   if (!refreshedAt) { el.textContent = ''; return; }
   const when = new Date(refreshedAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const behind = Date.now() / 1000 - refreshedAt > EVERY * 3;
-  el.textContent = behind ? `Catching up with the latest games (last update ${when}); this page will redraw by itself.`
-    : `Updates itself every ${Math.max(1, Math.round(EVERY / 60))} minutes, no reload needed. Last update ${when}.`;
+  el.textContent = behind ? `Model update pending · last refresh ${when}.`
+    : `Prediction model updated ${when}.`;
   el.classList.toggle('warn', behind);
 }
 let polling = false;

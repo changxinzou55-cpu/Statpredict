@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import awards, db, nba_ingest, nba_model as M, nba_trades, soccer
+from .live_scores import router as live_scores_router
 from .service import NBAState, today_et
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -27,7 +28,9 @@ REFRESH_SECONDS = int(os.environ.get("STATPREDICT_REFRESH_SECONDS", "300"))
 SOCCER_EVERY = 6  # refresh football every 6th cycle (30 minutes)
 SESSION_URL = os.environ.get("STATPREDICT_SESSION_URL", "")
 
+
 app = FastAPI(title="StatPredict", docs_url=None, redoc_url=None)
+app.include_router(live_scores_router)
 app.add_middleware(GZipMiddleware, minimum_size=800)
 
 
@@ -44,7 +47,7 @@ STATE = State()
 
 def asset_version() -> str:
     """Changes whenever the front end on disk changes, so open pages know to reload themselves."""
-    return "-".join(str(int(os.stat(os.path.join(STATIC, n)).st_mtime)) for n in ("index.html", "app.js", "styles.css"))
+    return "-".join(str(int(os.stat(os.path.join(STATIC, n)).st_mtime)) for n in ("index.html", "app.js", "styles.css", "scoreboard.css"))
 _refresh_lock = threading.Lock()
 
 
@@ -209,7 +212,7 @@ def day_bundle(S: NBAState, day: str | None) -> dict:
     today = today_et()
     days = [{"day": d, "games": v[0], "completed": v[1]} for d, v in sorted(S.days.items())]
     upcoming = [d["day"] for d in days if d["day"] >= today and d["completed"] < d["games"]]
-    default = upcoming[0] if upcoming else (days[-1]["day"] if days else today)
+    default = today if today in S.days else (upcoming[0] if upcoming else (days[-1]["day"] if days else today))
     try:
         day = dt.date.fromisoformat(day or "").isoformat()
     except ValueError:      # missing or malformed: fall back to the next date with games
