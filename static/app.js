@@ -120,7 +120,8 @@ async function api(path) {
   if (!key) return data;
   if (scoreSync.key !== key || scoreSync.hash !== hash) {
     stopScores(); scoreSync.key = key; scoreSync.hash = hash;
-    updateIndicator(); scoreSync.timer = setTimeout(pollScores, 0);
+    // First check waits for the page's entrance animation, since a score change redraws the page.
+    updateIndicator(); scoreSync.timer = setTimeout(pollScores, 800);
   }
   if (Array.isArray(data.games)) return {...data, games:data.games.map(g => withScore(g,false))};
   if (Array.isArray(data.upcoming) && Array.isArray(data.recent)) {
@@ -554,7 +555,7 @@ function historyChart(log, stat, seasonAvg, count) {
     <span class="muted">Latest · ${esc(gameLabel(latest))} · <b>${latest.stats[stat]} ${LABEL[stat]}</b></span></div>
     <div class="history-scroll"><svg viewBox="0 0 ${W} ${H}" style="min-width:${minWidth}px" role="group" aria-label="${LONG[stat]} by game">${grid}
       ${seasonAvg == null ? '' : `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(seasonAvg)}" y2="${y(seasonAvg)}"/>`}
-      ${games.length > 1 ? `<polyline class="history-line" points="${series}"/>` : ''}${points}</svg></div>
+      ${games.length > 1 ? `<polyline class="history-line" pathLength="1" points="${series}"/>` : ''}${points}</svg></div>
     <div class="legend"><span><i></i>Actual</span>
       ${games.some((r) => r.proj?.[stat] != null) ? '<span><i class="history-projection-key"></i>Pre-game projection</span>' : ''}
       ${seasonAvg == null ? '' : `<span><i class="a"></i>Season average · ${f1(seasonAvg)}</span>`}</div>`;
@@ -1114,6 +1115,15 @@ const routes = [
   [/^\/football\/match\/(\w+)$/, (m, q, token) => viewMatch(m[1], token), 'football', 'Match'],
 ];
 let navToken = 0, retryTimer = null;
+// Score cells on the page, grouped by the game or match they link to, so a redraw can flash the ones that changed.
+function scoresByLink() {
+  const out = new Map();
+  main.querySelectorAll('a[href] .actual-score').forEach((el) => {
+    const href = el.closest('a[href]').getAttribute('href');
+    out.set(href, [...(out.get(href) || []), el.textContent]);
+  });
+  return out;
+}
 
 const bar = $('#bar');
 async function route(quiet) {
@@ -1126,6 +1136,9 @@ async function route(quiet) {
   if (!hit) { location.hash = '#/nba/games'; return; }
   document.querySelectorAll('.nav a').forEach((a) => (a.dataset.nav === hit[2] ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   if (!main.innerHTML) main.innerHTML = '<p class="empty">Loading…</p>';
+  // Entrance animations play when the reader navigates, not when data refreshes in the background.
+  main.classList.remove('enter');
+  const scoresBefore = quiet === true ? scoresByLink() : null;
   const keepScroll = quiet === true ? window.scrollY : null;
   const slow = setTimeout(() => { bar.hidden = false; }, 120);
   currentPaths = [hrefToApi('#' + raw) || (path === '/nba/games' ? 'nba/day' : '')];
@@ -1136,6 +1149,16 @@ async function route(quiet) {
     const h1 = $('h1', main);
     document.title = (h1 ? h1.textContent : hit[3]) + ' · StatPredict';
     window.scrollTo(0, keepScroll ?? 0);
+    if (scoresBefore) {
+      main.querySelectorAll('a[href] .actual-score').forEach((el) => {
+        const old = scoresBefore.get(el.closest('a[href]').getAttribute('href'));
+        const position = [...el.closest('a[href]').querySelectorAll('.actual-score')].indexOf(el);
+        if (old && old[position] !== undefined && old[position] !== el.textContent) el.classList.add('bump');
+      });
+    } else {
+      void main.offsetWidth;  // restart the animations when the same page is opened again
+      main.classList.add('enter');
+    }
   } catch (e) {
     if (token !== navToken) return;
     if (e.status === 503) {
