@@ -554,7 +554,7 @@ function historyChart(log, stat, seasonAvg, count) {
     <span class="muted">Latest · ${esc(gameLabel(latest))} · <b>${latest.stats[stat]} ${LABEL[stat]}</b></span></div>
     <div class="history-scroll"><svg viewBox="0 0 ${W} ${H}" style="min-width:${minWidth}px" role="group" aria-label="${LONG[stat]} by game">${grid}
       ${seasonAvg == null ? '' : `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(seasonAvg)}" y2="${y(seasonAvg)}"/>`}
-      ${games.length > 1 ? `<polyline class="history-line" points="${series}"/>` : ''}${points}</svg></div>
+      ${games.length > 1 ? `<polyline class="history-line" pathLength="1" points="${series}"/>` : ''}${points}</svg></div>
     <div class="legend"><span><i></i>Actual</span>
       ${games.some((r) => r.proj?.[stat] != null) ? '<span><i class="history-projection-key"></i>Pre-game projection</span>' : ''}
       ${seasonAvg == null ? '' : `<span><i class="a"></i>Season average · ${f1(seasonAvg)}</span>`}</div>`;
@@ -601,7 +601,46 @@ function compareBlock(rows, stat) {
     <p class="muted small" style="margin-top:8px">${rows.some((r) => r.locked) ? 'Games where a prediction was frozen before tip-off use that one. The others' : 'Predictions'} are rebuilt from earlier games only, knowing who was in uniform.</p>`;
 }
 
-function shotChart(sh, value) {
+const COURT_BREAK = (Math.sqrt(23.75 ** 2 - 22 ** 2) + 5.25) * 10;
+const THREE_ARC = `M30 ${COURT_BREAK} A237.5 237.5 0 0 0 470 ${COURT_BREAK}`;
+const PAINT = 'M170 0 H330 V190 H170 Z';
+const RIM = 'M210 52.5 A40 40 0 1 0 290 52.5 A40 40 0 1 0 210 52.5 Z';
+const SHOT_REGIONS = {
+  above3: { path: `${THREE_ARC} H500 V470 H0 V${COURT_BREAK} Z`, x: 250, y: 352, label: 'Above the break' },
+  corner3: { path: `M0 0 H30 V${COURT_BREAK} H0 Z M470 0 H500 V${COURT_BREAK} H470 Z`, x: 94, y: 55, label: 'Corners' },
+  mid: { path: `${THREE_ARC} V0 H30 Z ${PAINT}`, x: 250, y: 236, label: 'Mid-range' },
+  paint: { path: `${PAINT} ${RIM}`, x: 250, y: 127, label: 'Paint' },
+  rim: { path: RIM, x: 250, y: 49, label: 'At rim' },
+};
+
+function shotTone(p) {
+  if (p == null) return 'empty';
+  if (p < 0.30) return 'low';
+  if (p < 0.40) return 'fair';
+  if (p < 0.50) return 'mid';
+  return p < 0.60 ? 'high' : 'top';
+}
+
+function shotHeatmap(zones) {
+  const byZone = new Map(zones.map((z) => [z.zone, z]));
+  const regions = Object.entries(SHOT_REGIONS).map(([id, region]) => {
+    const zone = byZone.get(id);
+    return `<path class="shot-region tone-${zone ? shotTone(zone.pct) : 'off'}" data-court-zone="${id}" d="${region.path}" fill-rule="evenodd">
+      ${zone ? `<title>${esc(zone.label)} · ${zone.att ? `${pct(zone.pct, 1)} (${zone.made}/${zone.att})` : 'No recorded attempts'}</title>` : ''}</path>`;
+  }).join('');
+  const labels = zones.map((z) => {
+    const r = SHOT_REGIONS[z.zone];
+    if (!r) return '';
+    return `<g class="shot-map-label" text-anchor="middle">
+      ${z.zone === 'corner3' ? '<path d="M19 43 H49" class="shot-corner-guide"/>' : ''}
+      <rect x="${r.x - 51}" y="${r.y - 26}" width="102" height="51" rx="7"/>
+      <text x="${r.x}" y="${r.y - 6}">${r.label}</text>
+      <text class="shot-map-pct" x="${r.x}" y="${r.y + 17}">${pct(z.pct, 1)}</text></g>`;
+  }).join('');
+  return { regions, labels };
+}
+
+function shotChart(sh, value, mode) {
   if (!sh) return '<p class="muted">No shooting data available.</p>';
   const shots = sh.shots.filter((s) => !value || s[3] === value);
   const zones = sh.zones.filter((z) => !value || z.value === value);
@@ -616,40 +655,92 @@ function shotChart(sh, value) {
 
   // ESPN coordinates are in feet with the hoop at (25, 0) and the baseline at y = -5.25.
   const X = (x) => x * 10, Y = (y) => (y + 5.25) * 10;
-  const arcY = Math.sqrt(23.75 ** 2 - 22 ** 2);
   const court = `<rect class="ln" x="0" y="0" width="500" height="470"/>
     <rect class="ln" x="170" y="0" width="160" height="190"/>
     <path class="ln" d="M190 190 A60 60 0 0 0 310 190"/>
-    <path class="ln" d="M30 0 V${Y(arcY)} A237.5 237.5 0 0 0 470 ${Y(arcY)} V0"/>
+    <path class="ln" d="M30 0 V${COURT_BREAK} ${THREE_ARC} V0"/>
     <path class="ln" d="M210 ${Y(0)} A40 40 0 0 0 290 ${Y(0)}"/>
     <line class="ln" x1="220" x2="280" y1="40" y2="40"/><circle class="ln" cx="250" cy="${Y(0)}" r="7.5"/>`;
   const visible = shots.filter(([x, y]) => x >= 0 && x <= 50 && y >= -5.25 && y <= 41.75);
-  const dots = visible.sort((a, b) => a[2] - b[2]).map(([x, y, m]) => m
+  const locations = mode === 'locations';
+  const { regions, labels } = shotHeatmap(zones);
+  const dots = locations ? visible.sort((a, b) => a[2] - b[2]).map(([x, y, m]) => m
     ? `<circle class="mk" cx="${X(x)}" cy="${Y(y)}" r="4"/>`
-    : `<path class="ms" d="M${X(x) - 3.4} ${Y(y) - 3.4}l6.8 6.8m0-6.8l-6.8 6.8"/>`).join('');
+    : `<path class="ms" d="M${X(x) - 3.4} ${Y(y) - 3.4}l6.8 6.8m0-6.8l-6.8 6.8"/>`).join('') : '';
   const hasLeague = zones.some((z) => z.league != null);
   const rows = zones.map((z) => {
     const diff = z.pct != null && z.league != null && z.att >= 8 ? z.pct - z.league : null;
-    return `<tr><th scope="row" class="l">${esc(z.label)}</th><td>${z.made}/${z.att}</td><td class="main">${pct(z.pct, 1)}</td>
+    return `<tr><th scope="row" class="l"><button type="button" class="shot-zone-button" data-zone="${esc(z.zone)}" aria-pressed="false"><i class="tone-${shotTone(z.pct)}" aria-hidden="true"></i>${esc(z.label)}</button></th><td>${z.made}/${z.att}</td><td class="main">${pct(z.pct, 1)}</td>
       ${hasLeague ? `<td>${pct(z.league, 1)}</td><td class="${diff == null ? 'muted' : diff > 0.02 ? 'good' : diff < -0.02 ? 'bad' : ''}">${diff == null ? '–' : signed(diff * 100)}</td>` : ''}
       <td class="hide-sm">${pct(z.att / shots.length)}</td><td class="hide-sm">${z.pct == null ? '–' : (z.pct * z.value).toFixed(2)}</td></tr>`;
   }).join('');
   const coverage = !useBox || shots.length > attempted ? `${shots.length} attempts with recorded locations` : `${shots.length} of ${attempted} attempts have recorded locations`;
-  return `${summary}<div class="cols shotwrap">
-    <div class="chart court"><svg viewBox="-4 -4 508 478" role="img" aria-label="Shot chart with ${visible.length} attempts in the offensive half">${court}${dots}</svg>
-      <div class="legend"><span><i class="dot"></i>Made</span><span><b class="x">×</b> Missed</span></div></div>
-    <div><div class="scroll"><table class="t wrap-sm"><caption class="skip">Field-goal accuracy by court zone</caption>
+  const legend = locations ? '<span><i class="dot"></i>Made</span><span><b class="x">×</b> Missed</span>' :
+    [['low', '<30%'], ['fair', '30–<40%'], ['mid', '40–<50%'], ['high', '50–<60%'], ['top', '60%+'], ['empty', 'No attempts']]
+      .map(([tone, name]) => `<span><i class="tone-${tone}"></i>${esc(name)}</span>`).join('');
+  return `<div class="cols shotwrap">
+    <div class="chart court ${locations ? 'shot-locations' : 'shot-heatmap'}"><svg viewBox="-4 -4 508 478" role="img" aria-label="${locations ? `Shot chart with ${visible.length} attempts in the offensive half` : 'Half-court field-goal percentage by zone. Select a zone from the table for details.'}">${regions}<g class="shot-court-lines">${court}</g>${dots}${locations ? '' : labels}</svg>
+      <div class="legend shot-legend">${legend}</div></div>
+    <div class="shot-stats"><div class="shot-detail" aria-live="polite"></div><div class="scroll"><table class="t wrap-sm"><caption class="skip">Field-goal accuracy by court zone</caption>
       <thead><tr><th scope="col">Zone</th><th scope="col">Made/Att</th><th scope="col">FG%</th>${hasLeague ? '<th scope="col">League</th><th scope="col">+/-</th>' : ''}
       <th scope="col" class="hide-sm"><abbr title="Share of the displayed shot selection taken here">Share</abbr></th><th scope="col" class="hide-sm"><abbr title="Points per shot">PPS</abbr></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-      <p class="shot-note muted small">${coverage}.${visible.length < shots.length ? ` ${shots.length - visible.length} outside the offensive half are included in the table.` : ''}
-      ${hasLeague ? 'The league comparison is in percentage points and appears from 8 attempts in a zone.' : ''}</p></div>
+      <p class="shot-note muted small">ESPN shot locations · ${coverage}.${visible.length < shots.length ? ` ${shots.length - visible.length} outside the offensive half are included in the table.` : ''}
+      ${hasLeague ? 'League difference is shown in percentage points from 8 attempts in a zone.' : ''}</p></div>
   </div>`;
+}
+
+function bindShotChart(shooting, filters, animate) {
+  const chart = $('#shot-chart'), type = $('#shot-type'), mode = $('#shot-mode');
+  type.value = filters.type;
+  const selectZone = (id) => {
+    const zone = shooting?.zones.find((z) => z.zone === id && (type.value === '0' || z.value === Number(type.value)));
+    chart.dataset.zone = zone?.zone || '';
+    chart.querySelectorAll('[data-court-zone]').forEach((path) => path.classList.toggle('selected', path.dataset.courtZone === zone?.zone));
+    chart.querySelectorAll('[data-zone]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.zone === zone?.zone)));
+    const detail = $('.shot-detail', chart);
+    if (!detail) return;
+    const selectedType = Number(type.value);
+    const shots = shooting.shots.filter((s) => !selectedType || s[3] === selectedType);
+    const box = shooting.box_score?.[selectedType || 'all'];
+    const [made, att] = zone ? [zone.made, zone.att] : box?.[1] ? box : [shots.reduce((sum, s) => sum + s[2], 0), shots.length];
+    detail.innerHTML = `<div><span>${esc(zone?.label || type.selectedOptions[0].textContent)}</span>
+      <strong>${att ? pct(made / att, 1) : '–'}</strong></div><p>${att ? `${made} made / ${att} attempts` : 'No recorded attempts'}${!zone && !box?.[1] && att ? ' with locations' : ''}</p>`;
+  };
+  const draw = (motion) => {
+    const zone = chart.dataset.zone;
+    chart.innerHTML = `<div class="${motion ? 'player-chart-enter' : ''}">${shotChart(shooting, Number(type.value), chart.dataset.mode)}</div>`;
+    mode.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === chart.dataset.mode)));
+    selectZone(zone);
+  };
+  chart.dataset.zone = filters.zone;
+  chart.dataset.mode = filters.mode;
+  type.addEventListener('change', () => draw(true));
+  mode.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (!button || button.dataset.mode === chart.dataset.mode) return;
+    chart.dataset.mode = button.dataset.mode;
+    draw(true);
+  });
+  chart.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-zone], [data-court-zone]:not(.tone-off)');
+    if (!target) return;
+    const zone = target.dataset.zone || target.dataset.courtZone;
+    selectZone(chart.dataset.zone === zone ? '' : zone);
+  });
+  draw(animate);
 }
 
 async function viewPlayer(id, token) {
   const p = await api('nba/player/' + id);
   if (token !== navToken) return;
+  const previousChart = $('.phead[data-player]', main)?.dataset.player === id ? $('#shot-chart', main) : null;
+  const shotFilters = {
+    type: previousChart ? $('#shot-type').value : '0',
+    mode: previousChart?.dataset.mode || 'zones',
+    zone: previousChart?.dataset.zone || '',
+  };
+  const previousTrend = previousChart ? { stat: $('#trend-stat').value, count: $('#trend-games').value } : null;
   const a = p.averages, nx = p.next, line = nx && nx.line;
   const headshot = p.headshot || (/^\d+$/.test(id) ? `https://a.espncdn.com/i/headshots/nba/players/full/${id}.png` : '');
   const initials = (p.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('');
@@ -689,13 +780,25 @@ async function viewPlayer(id, token) {
   }
   main.innerHTML = `
     <a class="crumb" href="#/nba/players">← Player projections</a>
-    <div class="phead" ${teamColor ? `style="--team-color:${teamColor}"` : ''}>
+    <div class="phead${previousChart ? '' : ' player-chart-enter'}" data-player="${esc(id)}" ${teamColor ? `style="--team-color:${teamColor}"` : ''}>
       ${team?.logo ? `<img class="player-team-crest" src="${img(team.logo, 360)}" width="180" height="180" alt="">` : ''}
       <div class="player-portrait"><span aria-hidden="true">${esc(initials)}</span>
         ${headshot ? `<img id="player-photo" alt="${esc(p.name)}" width="184" height="135" decoding="async">` : ''}</div>
       <div class="player-identity"><h1>${esc(p.name)}</h1>${bits ? `<p>${bits}</p>` : ''}</div>
     </div>
     ${p.injury ? `<p class="notice"><b>${esc(p.injury.status)}</b>${p.injury.kind ? ` (${esc(p.injury.kind.toLowerCase())})` : ''}. ${esc(p.injury.comment || '')}</p>` : ''}
+    <section aria-labelledby="player-shooting-title">
+      <h2 id="player-shooting-title">Shooting by court zone</h2>
+      <div class="controls">
+        <div id="shot-mode" class="shot-mode" role="group" aria-label="Shooting chart view">
+          <button type="button" data-mode="zones" aria-pressed="true">Zone FG%</button>
+          <button type="button" data-mode="locations" aria-pressed="false">Shot locations</button>
+        </div>
+        <label class="f">Shot type<select id="shot-type"><option value="0">All field goals</option><option value="2">Two-pointers</option><option value="3">Three-pointers</option></select></label>
+        <span class="muted">${seasonLabel}</span>
+      </div>
+      <div id="shot-chart"></div>
+    </section>
     <section aria-labelledby="player-trend-title">
       <h2 id="player-trend-title">Scoring trend</h2>
       <div class="controls">
@@ -704,14 +807,6 @@ async function viewPlayer(id, token) {
         <span class="muted">${seasonLabel}</span>
       </div>
       <div class="chart" id="chart"></div>
-    </section>
-    <section aria-labelledby="player-shooting-title">
-      <h2 id="player-shooting-title">Shooting analysis</h2>
-      <div class="controls">
-        <label class="f">Shot type<select id="shot-type"><option value="0">All field goals</option><option value="2">Two-pointers</option><option value="3">Three-pointers</option></select></label>
-        <span class="muted">${seasonLabel}</span>
-      </div>
-      <div id="shot-chart">${shotChart(p.shooting, 0)}</div>
     </section>
     <h2>Next game</h2>${nextHtml}
     <h2>Predicted against actual</h2>
@@ -731,6 +826,7 @@ async function viewPlayer(id, token) {
     <p class="muted small" style="margin-top:8px">Under each figure is what the model projected before that game (this season only).</p>`;
   const photo = $('#player-photo');
   if (photo) {
+    if (!previousChart) photo.classList.add('photo-enter');
     photo.addEventListener('error', () => { photo.hidden = true; }, { once: true });
     photo.src = img(headshot, 368, 270);
   }
@@ -741,16 +837,18 @@ async function viewPlayer(id, token) {
     if (crest.complete && !crest.naturalWidth) hideCrest();
   }
   const trendStat = $('#trend-stat'), trendGames = $('#trend-games');
-  const drawTrend = () => {
+  if (previousTrend) {
+    trendStat.value = previousTrend.stat;
+    trendGames.value = previousTrend.count;
+  }
+  const drawTrend = (motion) => {
     const k = trendStat.value;
-    $('#chart').innerHTML = historyChart(trend.games, k, trend.average?.[k], Number(trendGames.value));
+    $('#chart').innerHTML = `<div class="${motion ? 'player-chart-enter' : ''}">${historyChart(trend.games, k, trend.average?.[k], Number(trendGames.value))}</div>`;
   };
-  drawTrend();
-  trendStat.addEventListener('change', drawTrend);
-  trendGames.addEventListener('change', drawTrend);
-  $('#shot-type').addEventListener('change', (e) => {
-    $('#shot-chart').innerHTML = shotChart(p.shooting, Number(e.target.value));
-  });
+  drawTrend(!previousChart);
+  trendStat.addEventListener('change', () => drawTrend(true));
+  trendGames.addEventListener('change', () => drawTrend(true));
+  bindShotChart(p.shooting, shotFilters, !previousChart);
   const comparison = $('#compare-stat');
   const drawComparison = (k) => { $('#compare').innerHTML = compareBlock(p.compare || [], k); };
   drawComparison('pts');
