@@ -77,7 +77,8 @@ def _athlete(value):
 
 
 def _espn_teams(path):
-    payload = _get(path + "/teams", {"limit": 500})
+    limit = 1000 if path == "football/college-football" else 500
+    payload = _get(path + "/teams", {"limit": limit})
     teams = {}
     for sport in payload.get("sports") or []:
         for league in sport.get("leagues") or []:
@@ -93,7 +94,8 @@ def _espn_teams(path):
 
 def _espn_roster(path, team_id):
     def load():
-        data = _get(f"{path}/teams/{team_id}/roster")
+        params = {"limit": 200} if path == "football/college-football" else None
+        data = _get(f"{path}/teams/{team_id}/roster", params)
         roster = {}
         for entry in data.get("athletes") or []:
             for person in entry.get("items", [entry]):
@@ -107,7 +109,7 @@ def _espn_roster(path, team_id):
                         }
                     roster[athlete["id"]] = athlete
         return roster
-    return _cached(f"roster-v2:{path}:{team_id}", load) or {}
+    return _cached(f"roster-v3:{path}:{team_id}", load) or {}
 
 
 def _number(raw):
@@ -340,7 +342,7 @@ def _directory(league, path, team):
         source = athlete_sources.LEAGUES[league]
         players = _cached(f"source-roster-v2:{league}", source.players) or []
         return [], None, players, source.name, source.note
-    teams = _cached(f"teams:{path}", lambda: _espn_teams(path)) or []
+    teams = _cached(f"teams-v2:{path}", lambda: _espn_teams(path)) or []
     selected = _team_for(teams, team)
     if not selected:
         return teams, None, [], "ESPN team rosters", ""
