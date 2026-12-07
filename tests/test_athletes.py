@@ -75,6 +75,18 @@ def test_pll_reads_all_players_from_league_payload():
     assert second["season_stats"] == {}
 
 
+@pytest.mark.parametrize("sport", ["Baseball", "Softball"])
+def test_baseball_event_log_excludes_cumulative_rates(sport):
+    stats = {"Hits": "1", "Batting Average": ".192", "OBP Pct + SLG Pct": ".630",
+             "pitching · Earned Run Average": "3.24", "batting · OBP": ".323",
+             "pitching · Innings Pitched": "1.1"}
+    result = athletes.performance([{"stats": stats}], sport)
+    assert result["columns"] == ["Hits", "pitching · Innings Pitched"]
+    assert result["games"][0]["numeric"] == {"Hits": 1}
+    assert result["games"][0]["stats"]["pitching · Innings Pitched"] == "1.1"
+    assert [metric["key"] for metric in result["metrics"]] == ["Hits"]
+
+
 def test_routes_enforce_league_membership_and_return_unavailable_data(monkeypatch):
     monkeypatch.setattr(athletes, "_cached", lambda *args, **kwargs: [
         {"id": "a-player", "name": "A Player", "photo": None, "season_stats": {}},

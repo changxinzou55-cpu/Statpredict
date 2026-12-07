@@ -22,6 +22,12 @@ CORE = "https://sports.core.api.espn.com/v2/sports"
 INDIVIDUAL = {"atp", "wta", "pga", "lpga", "f1", "indycar", "nascar", "ufc"}
 BOX_SCORE_ONLY = {"softball", "six-nations", "nrl", "afl"}
 GAME_LIMIT = 8
+BASEBALL_SEASON_RATES = {
+    "avg", "batting average", "obp", "on base percentage", "on-base percentage",
+    "slg", "slugging percentage", "ops", "obp pct + slg pct",
+    "on-base plus slugging", "era", "earned run average", "whip",
+    "walks plus hits per inning pitched",
+}
 _locks = [threading.Lock() for _ in range(32)]
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="athlete-feeds")
 
@@ -311,8 +317,14 @@ def _shooting(path, aid, games):
     ]}
 
 
-def performance(games):
+def performance(games, sport=None):
     # Keep tables in source column order and choose relevant numeric options for the graph.
+    if sport in {"Baseball", "Softball"}:
+        # ESPN supplies season-to-date rates alongside the game's counting stats.
+        games = [{**game, "stats": {
+            label: value for label, value in game["stats"].items()
+            if label.lower().split(" · ")[-1] not in BASEBALL_SEASON_RATES
+        }} for game in games]
     columns = list(dict.fromkeys(label for game in games for label in game["stats"]))
     numeric = defaultdict(list)
     annotated = []
@@ -400,4 +412,4 @@ def athlete_profile(league: str, aid: str, team: str | None = Query(default=None
     return {"league": league, "competition": label, "sport": sport,
             "athlete": {k: v for k, v in p.items() if k != "games"},
             "team": selected, "source": source, "note": note, "shooting": shooting,
-            **performance(games)}
+            **performance(games, sport)}
