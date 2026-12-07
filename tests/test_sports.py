@@ -176,3 +176,16 @@ def test_college_football_history_requests_distinct_regular_season_weeks(monkeyp
     result = sports._history("ncaaf", dt.date(2026, 1, 10))
     assert set(calls) == {("2025", week) for week in range(1, 16)}
     assert result[3] == dt.date(2025, 8, 1)
+
+
+def test_large_feeds_use_monthly_windows_across_year_boundary(monkeypatch):
+    calls = []
+
+    def feed(league, dates, history=False, week=None):
+        calls.append(dates)
+        return [], 1000, False, False
+
+    monkeypatch.setattr(sports, "_feed", feed)
+    result = sports._history("pga", dt.date(2026, 1, 10))
+    assert sorted(calls) == [f"2025{month:02d}" for month in range(1, 13)] + ["202601"]
+    assert result[3] == dt.date(2025, 1, 10)

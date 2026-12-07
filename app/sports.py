@@ -45,6 +45,8 @@ LEAGUES = {
 _locks = [threading.Lock() for _ in range(32)]
 _schema_lock = threading.Lock()
 _retry_after = {}
+# Share workers across league requests to bound concurrent JSON decoding.
+_history_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sports-history")
 
 
 def _init():
@@ -215,19 +217,19 @@ def _history(league, selected):
         season = selected.year - int(selected.month < 8)
         start = dt.date(season, 8, 1)
         periods = [(str(season), week) for week in range(1, 16)]
-    elif league in ("mlb", "nhl", "ncaam", "ncaaw", "college-baseball", "softball", "volleyball"):
-        # Team scoreboards accept year/month dates, but several reject ranges.
+    elif league in ("mlb", "nhl", "ncaam", "ncaaw", "college-baseball", "softball", "volleyball",
+                    "atp", "wta", "pga", "lpga"):
+        # Monthly feeds keep large scoreboards within the hosting memory budget.
         month_index = selected.year * 12 + selected.month - 1
         # Spring college leagues need their prior season during the long off-season.
-        count = 12 if league in ("college-baseball", "softball") else 4
+        count = 13 if league in ("college-baseball", "softball", "atp", "wta", "pga", "lpga") else 4
         months = [divmod(month_index - n, 12) for n in range(count)]
         periods = [(f"{year}{month + 1:02d}", None) for year, month in months]
         year, month = months[-1]
-        start = dt.date(year, month + 1, 1)
+        start = max(start, dt.date(year, month + 1, 1))
     else:
         periods = [(str(year), None) for year in range(start.year, selected.year + 1)]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        feeds = list(pool.map(lambda period: _feed(league, period[0], history=True, week=period[1]), periods))
+    feeds = list(_history_pool.map(lambda period: _feed(league, period[0], history=True, week=period[1]), periods))
     events = {e["id"]: e for batch, _, _, _ in feeds for e in batch
               if _timestamp(e["date"]) >= _timestamp(start.isoformat() + "T00:00:00Z")}
     checked = [t for _, t, _, _ in feeds if t]

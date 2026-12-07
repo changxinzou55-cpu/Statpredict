@@ -174,7 +174,7 @@ function hrefToApi(href) {
   const a = e.target.closest && e.target.closest('a[href^="#/"], button[data-day], button[data-lg]');
   if (!a) return;
   const path = a.dataset.day ? 'nba/day?day=' + a.dataset.day : a.dataset.lg ? 'football/league/' + a.dataset.lg : hrefToApi(a.getAttribute('href'));
-  if (path) prefetch(path);
+  if (path && !path.startsWith('sports/')) prefetch(path);
 }, { passive: true }));
 
 const dayFmt = (day, opts) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...opts });
