@@ -158,13 +158,14 @@ function seedDay(d) {
   cache.set('nba/day?day=' + d.day, { data: d, at: now, pending: null });
   d.games.forEach((g) => cache.set('nba/game/' + g.id, { data: g, at: now, pending: null }));
 }
-if (BOOT.day) { cache.set('nba/day', { data: BOOT.day, at: Date.now(), pending: null }); seedDay(BOOT.day); }
+if (BOOT.sports) cache.set('sports', { data: BOOT.sports, at: Date.now(), pending: null });
 let currentPaths = [];
 function rerender(path) { if (currentPaths.includes(path)) route(true); }
 function hrefToApi(href) {
   const h = (href || '').replace(/^.*#/, '');
   let m;
-  if (h === '/sports') return 'sports';
+  if (/^\/sports(?:\?|$)/.test(h)) return 'sports';
+  if ((m = /^\/sports\/([\w.-]+)\/athletes(?:\/[\w-]+)?(?:\?|$)/.exec(h))) return h.slice(1);
   if ((m = /^\/sports\/([a-z0-9-]+)(?:\?|$)/.exec(h))) {
     const day = new URLSearchParams(h.split('?')[1] || '').get('day');
     return 'sports/' + m[1] + (day ? '?day=' + encodeURIComponent(day) : '');
@@ -174,13 +175,13 @@ function hrefToApi(href) {
   if ((m = /^\/football\/match\/(\w+)/.exec(h))) return 'football/match/' + m[1];
   if ((m = /^\/football\?league=([\w.]+)/.exec(h))) return 'football/league/' + m[1];
   if ((m = /^\/nba\/(?:games|players)\?day=([\d-]+)/.exec(h))) return 'nba/day?day=' + m[1];
-  return { '/nba/teams': 'nba/teams', '/nba/playoffs': 'nba/playoffs', '/nba/accuracy': 'nba/accuracy', '/nba/awards': 'nba/awards', '/nba/trades': 'nba/trades', '/football': 'football/league/eng.1', '/nba/players': 'nba/players' }[h];
+  return { '/nba/games': 'nba/day', '/nba/teams': 'nba/teams', '/nba/playoffs': 'nba/playoffs', '/nba/accuracy': 'nba/accuracy', '/nba/awards': 'nba/awards', '/nba/trades': 'nba/trades', '/football': 'football/league/eng.1', '/nba/players': 'nba/players' }[h];
 }
 // Start loading a page as soon as the pointer or finger reaches its link.
 ['pointerover', 'touchstart', 'focusin'].forEach((ev) => document.addEventListener(ev, (e) => {
-  const a = e.target.closest && e.target.closest('a[href^="#/"], button[data-day], button[data-lg]');
+  const a = e.target.closest && e.target.closest('a[href^="#/"], button[data-day]');
   if (!a) return;
-  const path = a.dataset.day ? 'nba/day?day=' + a.dataset.day : a.dataset.lg ? 'football/league/' + a.dataset.lg : hrefToApi(a.getAttribute('href'));
+  const path = a.dataset.day ? 'nba/day?day=' + a.dataset.day : hrefToApi(a.getAttribute('href'));
   if (path && !path.startsWith('sports/')) prefetch(path);
 }, { passive: true }));
 
@@ -529,47 +530,53 @@ async function viewPlayers(q, token) {
 }
 
 // ---------- NBA: player detail ----------
-function historyChart(log, stat, seasonAvg, count) {
+function historyChart(log, stat, averageLine, count, options = {}) {
   const games = log.filter((r) => r.played && Number.isFinite(r.stats[stat])).slice(0, count).reverse();
   if (!games.length) return '<p class="muted">No completed games with this statistic.</p>';
+  const label = options.label || LONG[stat];
+  const unit = options.label ? '' : ' ' + LABEL[stat];
   const narrow = window.innerWidth < 560;
-  const L = 31, R = 18, T = 16, B = 30, H = 232;
+  const L = options.label ? 45 : 31, R = 18, T = 16, B = 30, H = 232;
   const minWidth = L + R + 27 * (games.length - 1);
   const W = narrow ? Math.max(360, minWidth) : 760;
-  const peak = Math.max(4, seasonAvg ?? 0, ...games.map((r) => Math.max(r.stats[stat], r.proj?.[stat] ?? 0)));
-  const step = peak >= 40 ? 10 : peak >= 15 ? 5 : peak >= 6 ? 2 : 1;
-  const max = Math.ceil((peak + step / 2) / step) * step;
+  const peak = Math.max(4, averageLine ?? 0, ...games.map((r) => Math.max(r.stats[stat], r.proj?.[stat] ?? 0)));
+  const floor = Math.min(0, averageLine ?? 0, ...games.map((r) => r.stats[stat]));
+  const step = options.label ? Math.max(1, Math.ceil((peak - floor) / 6)) : peak >= 40 ? 10 : peak >= 15 ? 5 : peak >= 6 ? 2 : 1;
+  const max = Math.ceil((peak + step / 2) / step) * step, min = Math.floor(floor / step) * step;
   const x = (i) => games.length === 1 ? (W + L - R) / 2 : L + i * (W - L - R) / (games.length - 1);
-  const y = (value) => T + (H - T - B) * (1 - value / max);
+  const y = (value) => options.invert ? T + (H - T - B) * (value - min) / (max - min)
+    : T + (H - T - B) * (max - value) / (max - min);
   const every = Math.max(1, Math.ceil((games.length - 1) / (narrow ? 4 : 7)));
-  const gameLabel = (r) => `${dayFmt(r.day, { month: 'short', day: 'numeric' })} ${r.home ? 'vs' : 'at'} ${r.opp || 'opponent'}`;
-  const grid = Array.from({ length: max / step + 1 }, (_, i) => {
-    const v = i * step;
+  const gameLabel = (r) => `${dayFmt(r.day, { month: 'short', day: 'numeric' })} ${options.label ? '·' : r.home ? 'vs' : 'at'} ${r.opp || 'opponent'}`;
+  const grid = Array.from({ length: (max - min) / step + 1 }, (_, i) => {
+    const v = min + i * step;
     return `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   }).join('');
   const series = games.map((r, i) => `${x(i)},${y(r.stats[stat])}`).join(' ');
   const points = games.map((r, i) => {
     const value = r.stats[stat], projected = r.proj?.[stat], cx = x(i);
-    const caption = `${gameLabel(r)}, ${value} ${LONG[stat].toLowerCase()}${projected == null ? '' : `, projected ${f1(projected)}`}`;
+    const caption = `${gameLabel(r)}, ${value} ${label.toLowerCase()}${projected == null ? '' : `, projected ${f1(projected)}`}`;
     const date = dayFmt(r.day, { month: 'numeric', day: 'numeric' });
     const showDate = i === 0 || i === games.length - 1 || (i % every === 0 && i < games.length - 2);
+    const point = `<title>${esc(caption)}</title>
+      <circle class="history-hit" cx="${cx}" cy="${y(value)}" r="9"/><circle class="history-point" cx="${cx}" cy="${y(value)}" r="3.5"/>
+      <text class="history-value" x="${cx}" y="${y(value) - 9}" text-anchor="middle" aria-hidden="true">${value}</text>`;
     return `<g>
       ${projected == null ? '' : `<line class="history-projection" x1="${cx - 4}" x2="${cx + 4}" y1="${y(projected)}" y2="${y(projected)}"/>`}
-      <a href="#/nba/game/${esc(r.game_id)}" aria-label="${esc(caption)}"><title>${esc(caption)}</title>
-        <circle class="history-hit" cx="${cx}" cy="${y(value)}" r="9"/><circle class="history-point" cx="${cx}" cy="${y(value)}" r="3.5"/>
-        <text class="history-value" x="${cx}" y="${y(value) - 9}" text-anchor="middle" aria-hidden="true">${value}</text></a>
+      ${options.label ? `<g role="img" aria-label="${esc(caption)}">${point}</g>`
+        : `<a href="#/nba/game/${esc(r.game_id)}" aria-label="${esc(caption)}">${point}</a>`}
       ${showDate ? `<text x="${cx}" y="${H - 7}" text-anchor="middle">${date}</text>` : ''}</g>`;
   }).join('');
   const latest = games[games.length - 1];
   const average = games.reduce((sum, r) => sum + r.stats[stat], 0) / games.length;
-  return `<div class="history-summary"><div><strong>${f1(average)} ${LABEL[stat]}</strong><span class="muted"> per game over ${games.length} ${games.length === 1 ? 'game' : 'games'}</span></div>
-    <span class="muted">Latest · ${esc(gameLabel(latest))} · <b>${latest.stats[stat]} ${LABEL[stat]}</b></span></div>
-    <div class="history-scroll"><svg viewBox="0 0 ${W} ${H}" style="min-width:${minWidth}px" role="group" aria-label="${LONG[stat]} by game">${grid}
-      ${seasonAvg == null ? '' : `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(seasonAvg)}" y2="${y(seasonAvg)}"/>`}
+  return `<div class="history-summary"><div><strong>${f1(average)}${unit}</strong><span class="muted"> average over ${games.length} ${options.label ? 'events' : 'games'}</span></div>
+    <span class="muted">Latest · ${esc(gameLabel(latest))} · <b>${latest.stats[stat]}${unit}</b></span></div>
+    <div class="history-scroll"><svg viewBox="0 0 ${W} ${H}" style="min-width:${minWidth}px" role="group" aria-label="${esc(label)} by event">${grid}
+      ${averageLine == null ? '' : `<line class="avg" x1="${L}" x2="${W - R}" y1="${y(averageLine)}" y2="${y(averageLine)}"/>`}
       ${games.length > 1 ? `<polyline class="history-line" pathLength="1" points="${series}"/>` : ''}${points}</svg></div>
     <div class="legend"><span><i></i>Actual</span>
       ${games.some((r) => r.proj?.[stat] != null) ? '<span><i class="history-projection-key"></i>Pre-game projection</span>' : ''}
-      ${seasonAvg == null ? '' : `<span><i class="a"></i>Season average · ${f1(seasonAvg)}</span>`}</div>`;
+      ${averageLine == null ? '' : `<span><i class="a"></i>${options.label ? 'Log average' : 'Season average'} · ${f1(averageLine)}</span>`}</div>`;
 }
 
 // Whole season: what was projected before each game against what the player did, with the likely range.
@@ -1143,12 +1150,15 @@ function fxRow(m) {
 
 async function viewFootball(q, token) {
   const lg = q.get('league') || 'eng.1';
-  const [list, d] = await Promise.all([api('football/leagues'), api('football/league/' + lg)]);
+  const d = await api('football/league/' + lg);
   if (token !== navToken) return;
   const a = d.accuracy;
+  const league = (await cachedApi('sports')).leagues.find(l => l.id === lg);
+  if (token !== navToken) return;
   main.innerHTML = `
-    <div class="head"><div><h1>Football</h1><p class="muted">Match odds and likely scorers for Europe's top five leagues. Kick-off times are in your local time.</p></div></div>
-    <div class="controls"><div class="seg" role="group" aria-label="League">${list.leagues.map((l) => `<button type="button" data-lg="${l.id}" aria-pressed="${l.id === lg}">${esc(l.name)}</button>`).join('')}</div></div>
+    ${leagueTrail(league)}
+    ${leagueSections(league, false)}
+    <div class="head"><div><h1>${esc(league.name)}</h1><p class="muted">Match odds and likely scorers. Kick-off times are in your local time.</p></div></div>
     ${a.matches ? `<div class="band">
       <div><div class="k">Results called</div><div class="v">${pct(a.pick, 1)}</div><div class="s">${a.matches} matches this season</div></div>
       <div><div class="k">Always home win</div><div class="v">${pct(a.home_always, 1)}</div><div class="s">simple rule</div></div>
@@ -1165,10 +1175,6 @@ async function viewFootball(q, token) {
           <thead><tr><th scope="col">Team</th><th scope="col"><abbr title="Played">P</abbr></th><th scope="col" class="hide-sm">W</th><th scope="col" class="hide-sm">D</th><th scope="col" class="hide-sm">L</th><th scope="col"><abbr title="Goal difference">GD</abbr></th><th scope="col">Pts</th><th scope="col"><abbr title="Attack strength: 1.00 is league average, higher is better">Att</abbr></th><th scope="col"><abbr title="Defence: goals conceded versus average, lower is better">Def</abbr></th></tr></thead>
           <tbody>${d.table.map((t, i) => `<tr><th scope="row"><div class="team"><span class="muted" style="width:18px">${i + 1}</span>${t.logo ? `<img src="${img(t.logo, 40)}" alt="" width="18" height="18" style="width:18px;height:18px" loading="lazy">` : ''}<span>${esc(t.name)}</span></div></th><td>${t.p}</td><td class="hide-sm">${t.w}</td><td class="hide-sm">${t.d}</td><td class="hide-sm">${t.l}</td><td>${t.gf - t.ga > 0 ? '+' : ''}${t.gf - t.ga}</td><td class="main">${t.pts}</td><td>${t.att.toFixed(2)}</td><td>${t.dfc.toFixed(2)}</td></tr>`).join('')}</tbody></table></div></div>
     </div>`;
-  $('.seg').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-lg]');
-    if (b) location.hash = '#/football?league=' + b.dataset.lg;
-  });
 }
 
 async function viewMatch(id, token) {
@@ -1212,39 +1218,171 @@ async function viewMatch(id, token) {
 // ---------- all sports ----------
 let sportsRefreshTimer = 0;
 
+const sportHref = sport => '#/sports?sport=' + encodeURIComponent(sport);
+const athletesHref = (id, team, aid) => '#/sports/' + id + '/athletes'
+  + (aid ? '/' + encodeURIComponent(aid) : '') + (team ? '?team=' + encodeURIComponent(team) : '');
+const leagueTrail = league => `<div class="league-trail"><a href="#/sports">Type of sports</a>
+  <span aria-hidden="true">/</span><a href="${sportHref(league.sport)}">${esc(league.sport)}</a></div>`;
+const nbaSections = { games: 'Games', players: 'Players', teams: 'Teams', playoffs: 'Playoffs',
+  awards: 'Awards', trades: 'Trades', accuracy: 'Accuracy' };
+
+function leagueSections(league, isPlayers) {
+  return `<nav class="sports-league-links controls" aria-label="${esc(league.name)} sections">
+    <a href="${esc(league.href)}" ${isPlayers ? '' : 'aria-current="page"'}>Schedule &amp; predictions</a>
+    <a href="${athletesHref(league.id)}" ${isPlayers ? 'aria-current="page"' : ''}>Players</a></nav>`;
+}
+
 async function viewSports(q, token) {
-  const d = await api('sports');
+  const d = await cachedApi('sports');
   if (token !== navToken) return;
-  const sports = [...new Set(d.leagues.map(l => l.sport))];
-  main.innerHTML = `<div class="head"><div><h1>All sports</h1>
-    <p class="muted">Choose a sport and league to see forecasts and real results.</p></div></div>
-    <form class="controls sports-filters" role="search">
-      <label>Sport <select id="sport-filter"><option value="">All sports</option>${sports.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
-      <label>Find a league <input id="league-search" type="search" placeholder="NBA, NFL, tennis…" autocomplete="off"></label>
-    </form>
-    <p class="muted small">${sports.length} sports · ${d.leagues.length} competitions · ${esc(d.source)}</p>
-    <div class="sports-directory">${sports.map(s => `<section class="sport-group" data-sport="${esc(s)}"><h2>${esc(s)}</h2>
-      <ul class="sports-leagues">${d.leagues.filter(l => l.sport === s).map(l => `<li data-search="${esc((s + ' ' + l.name + ' ' + l.id).toLowerCase())}"><a class="game" href="${esc(l.href)}">${esc(l.name)}<span aria-hidden="true">→</span></a></li>`).join('')}</ul></section>`).join('')}</div>
-    <p id="sports-empty" class="empty" hidden>No leagues match this search.</p>
-    <section class="notice"><h2>Coverage</h2><p>${esc(d.coverage_note)}</p>
-    <p>NBA pages include player stat projections, shot charts and title odds. The other sports pages focus on event winners, probabilities and results. Forecasts appear when the available history supports them.</p></section>`;
-  const filter = () => {
-    const sport = $('#sport-filter').value, search = $('#league-search').value.trim().toLowerCase();
-    let shown = 0;
-    main.querySelectorAll('.sport-group').forEach(group => {
-      let count = 0;
-      group.querySelectorAll('li').forEach(li => {
-        li.hidden = Boolean((sport && sport !== group.dataset.sport) || !li.dataset.search.includes(search));
-        if (!li.hidden) count++;
-      });
-      group.hidden = !count;
-      shown += count;
+  const names = [...new Set(d.leagues.map(l => l.sport))];
+  const selected = q.get('sport');
+  const competitions = d.leagues.filter(l => l.sport === selected);
+  const tile = (href, name, detail = '') => `<li><a class="game sport-tile" href="${esc(href)}">
+    <span><strong>${esc(name)}</strong>${detail ? `<span class="muted small">${esc(detail)}</span>` : ''}</span>
+    <span aria-hidden="true">→</span></a></li>`;
+  if (competitions.length) {
+    main.innerHTML = `<a class="crumb" href="#/sports">← Type of sports</a>
+      <div class="head"><div><h1>${esc(selected)}</h1><p class="muted">Choose a league or competition</p></div></div>
+      <ul class="sports-directory sports-leagues">${competitions.map(l => tile(l.href, l.name)).join('')}</ul>`;
+    return;
+  }
+  main.innerHTML = `<div class="head"><div><h1>Type of sports</h1>
+    <p class="muted">${names.length} sports · ${d.leagues.length} leagues and competitions</p></div></div>
+    <ul class="sports-directory sports-leagues">${names.map(name => {
+      const count = d.leagues.filter(l => l.sport === name).length;
+      return tile(sportHref(name), name, `${count} ${count === 1 ? 'competition' : 'competitions'}`);
+    }).join('')}</ul>
+    <details class="notice"><summary>Data coverage</summary><p>${esc(d.coverage_note)}</p></details>`;
+}
+
+function athletePortrait(p, isCard = false) {
+  const initials = p.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('');
+  return `<div class="player-portrait"><span aria-hidden="true">${esc(initials)}</span>
+    ${p.photo ? `<img src="${img(p.photo, isCard ? 130 : 368, isCard ? 94 : 270)}"
+      alt="${isCard ? '' : esc(p.name)}" loading="${isCard ? 'lazy' : 'eager'}" decoding="async" data-athlete-photo>` : ''}</div>`;
+}
+
+main.addEventListener('error', event => {
+  if (event.target.matches('[data-athlete-photo], .athlete-team-crest')) event.target.hidden = true;
+}, true);
+
+async function viewAthletes(id, q, token) {
+  const team = q.get('team');
+  const [d, catalog] = await Promise.all([api(athletesHref(id, team).slice(2)), cachedApi('sports')]);
+  if (token !== navToken) return;
+  const league = catalog.leagues.find(l => l.id === id);
+  const previous = $('#athlete-search')?.dataset.scope === athletesHref(id, team) ? $('#athlete-search').value : '';
+  main.innerHTML = `${leagueTrail(league)}${leagueSections(league, true)}
+    <div class="head"><div><h1>${esc(league.name)} players</h1><p class="muted">${esc(d.source)}${d.note ? ' · ' + esc(d.note) : ''}</p></div></div>
+    <div class="controls">
+      ${d.teams.length ? `<label class="f">Team <select id="athlete-team"><option value="">Choose a team</option>
+        ${d.teams.map(t => `<option value="${esc(t.id)}" ${t.id === team ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : ''}
+      ${d.athletes.length ? `<label class="f">Find a player <input type="search" id="athlete-search" data-scope="${esc(athletesHref(id, team))}"
+        value="${esc(previous)}" autocomplete="off"></label>` : ''}
+    </div>
+    <div id="athlete-list"></div>`;
+  $('#athlete-team')?.addEventListener('change', e => { location.hash = athletesHref(id, e.target.value); });
+  const list = $('#athlete-list'), search = $('#athlete-search');
+  if (!d.athletes.length) {
+    list.innerHTML = `<p class="empty">${!team && d.teams.length ? 'Choose a team to see its athletes.' : 'No verified athlete records are currently available for this selection.'}</p>`;
+    return;
+  }
+  const pageSize = 40;
+  let limit = pageSize;
+  const draw = () => {
+    const query = search.value.trim().toLowerCase();
+    const matches = d.athletes.filter(p => [p.name, p.team_name, p.position].filter(Boolean).join(' ').toLowerCase().includes(query));
+    list.innerHTML = matches.length ? `<ul class="sports-directory sports-leagues athlete-directory">${matches.slice(0, limit).map(p =>
+      `<li><a class="game athlete-card" href="${athletesHref(id, team, p.id)}">${athletePortrait(p, true)}
+        <span><strong>${esc(p.name)}</strong><span class="muted small">${[p.team_name, p.position].filter(Boolean).map(esc).join(' · ')}</span></span>
+        <span aria-hidden="true">→</span></a></li>`).join('')}</ul>
+      ${matches.length > limit ? `<button id="more-athletes" type="button">Show more players (${limit} of ${matches.length})</button>` : ''}`
+      : '<p class="empty">No players match your search.</p>';
+    $('#more-athletes')?.addEventListener('click', () => {
+      const firstNew = limit;
+      limit += pageSize;
+      draw();
+      list.querySelectorAll('.athlete-card')[firstNew]?.focus();
     });
-    $('#sports-empty').hidden = shown > 0;
   };
-  $('.sports-filters').addEventListener('submit', e => e.preventDefault());
-  $('#sport-filter').addEventListener('change', filter);
-  $('#league-search').addEventListener('input', filter);
+  search.addEventListener('input', () => { limit = pageSize; draw(); });
+  draw();
+}
+
+function athleteSeasonTables(season) {
+  return Object.entries(season || {}).map(([group, stats]) => `<div class="scroll">
+    <table class="t"><caption>${esc(group)}</caption><thead><tr>${Object.keys(stats).map(k => `<th scope="col">${esc(k)}</th>`).join('')}</tr></thead>
+    <tbody><tr>${Object.values(stats).map(value => `<td>${esc(value ?? '–')}</td>`).join('')}</tr></tbody></table></div>`).join('');
+}
+
+async function viewAthlete(id, aid, q, token) {
+  const teamId = q.get('team');
+  const [d, catalog] = await Promise.all([api(athletesHref(id, teamId, aid).slice(2)), cachedApi('sports')]);
+  if (token !== navToken) return;
+  const p = d.athlete, team = d.team, league = catalog.leagues.find(l => l.id === id);
+  const color = /^#?[0-9a-f]{6}$/i.test(team?.color) ? '#' + team.color.replace(/^#/, '') : '';
+  const identity = [team?.name || p.team_name, p.position, p.jersey && '#' + p.jersey, p.height, p.age && p.age + ' yrs'].filter(Boolean);
+  const shoot = d.shooting?.shots.length;
+  const season = athleteSeasonTables(p.season_stats);
+  const metrics = d.metrics.slice().sort((a, b) => athleteMetricRank(a.key) - athleteMetricRank(b.key));
+  main.innerHTML = `${leagueTrail(league)}${leagueSections(league, true)}
+    <a class="crumb" href="${athletesHref(id, teamId)}">← ${esc(team?.name || league.name)} players</a>
+    <div class="phead" ${color ? `style="--team-color:${color}"` : ''}>
+      ${team?.logo ? `<img class="player-team-crest athlete-team-crest" src="${img(team.logo, 360)}" width="180" height="180" alt="">` : ''}
+      ${athletePortrait(p)}
+      <div class="player-identity"><h1>${esc(p.name)}</h1><p>${[...identity, league.name].map(esc).join(' · ')}</p></div>
+    </div>
+    ${p.photo ? '' : '<p class="muted small">Photo unavailable from the athlete data source.</p>'}
+    ${shoot ? `<section aria-labelledby="player-shooting-title">
+      <h2 id="player-shooting-title">Shooting by court zone</h2>
+      <div class="controls">
+        <div id="shot-mode" class="shot-mode" role="group" aria-label="Shooting chart view">
+          <button type="button" data-mode="zones" aria-pressed="true">Zone FG%</button>
+          <button type="button" data-mode="locations" aria-pressed="false">Shot locations</button>
+        </div>
+        <label class="f">Shot type<select id="shot-type"><option value="0">All field goals</option><option value="2">Two-pointers</option><option value="3">Three-pointers</option></select></label>
+        <span class="muted small">Shot locations across ${d.shooting.games} of the last ${Math.min(d.games.length, 5)} games</span>
+      </div><div id="shot-chart"></div></section>` : ''}
+    ${d.sport === 'Basketball' && !shoot ? '<p class="muted small">Shot locations are unavailable for this player’s recent games.</p>' : ''}
+    ${metrics.length ? `<h2>Recent performance</h2><div class="band athlete-metrics">
+      ${metrics.slice(0, 4).map(m => `<div><div class="k">${esc(m.key)}</div><div class="v">${m.recent}</div>
+        <div class="s">Average over last ${Math.min(m.sample, 5)} with data</div></div>`).join('')}</div>
+      <div class="controls"><label class="f">Statistic<select id="athlete-stat">
+        ${metrics.map((m, i) => `<option value="${i}">${esc(m.key)}</option>`).join('')}</select></label>
+        <label class="f">Events<select id="athlete-events"><option value="5">Last 5</option><option value="10" selected>Last 10</option>
+          <option value="20">Last 20</option></select></label></div><div class="chart" id="athlete-history"></div>` : ''}
+    ${season ? `<h2>Season statistics</h2><div class="athlete-season">${season}</div>` : ''}
+    ${d.games.length ? `<h2>Event log</h2><div class="scroll"><table class="t">
+      <caption class="skip">Recorded player statistics by event</caption><thead><tr>
+        <th scope="col">Date</th><th scope="col" class="l">Opponent or event</th><th scope="col">Result</th>
+        ${d.columns.map(k => `<th scope="col">${esc(k)}</th>`).join('')}</tr></thead>
+      <tbody>${d.games.map(row => `<tr><th scope="row">${esc(dayFmt(row.date.slice(0, 10), {month: 'short', day: 'numeric', year: 'numeric'}))}</th>
+        <td class="l">${esc(row.opponent)}</td><td>${esc([row.result, row.score].filter(Boolean).join(' ') || '–')}</td>
+        ${d.columns.map(k => `<td>${esc(row.stats[k] ?? '–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">No verified event-by-event statistics are available for this player.</p>'}
+    <p class="muted small">Source · ${esc(d.source)}${d.note ? ' · ' + esc(d.note) : ''}</p>`;
+  if (shoot) bindShotChart(d.shooting, { type: '0', mode: 'zones', zone: '' }, true);
+  if (metrics.length) {
+    const chart = $('#athlete-history'), stat = $('#athlete-stat'), count = $('#athlete-events');
+    const draw = () => {
+      const m = metrics[stat.value];
+      const log = d.games.map(row => ({ day: row.date.slice(0, 10), opp: row.opponent,
+        played: true, stats: { [m.key]: row.numeric?.[m.key] } }));
+      chart.innerHTML = historyChart(log, m.key, m.average, Number(count.value),
+        { label: m.key, invert: m.key === 'Finish position' });
+    };
+    stat.addEventListener('change', draw);
+    count.addEventListener('change', draw);
+    draw();
+  }
+}
+
+function athleteMetricRank(key) {
+  const primary = /^(points|goals|total goals|tries|disposals|hits|home runs|passing yards|rushing yards|receiving yards|total tackles|finish position|sets won|win)$/i;
+  const secondary = /^(assists|rebounds|shots|tackles|score to par|games won|meters run|runs batted in|strikeouts)$/i;
+  const name = key.split(' · ').at(-1);
+  return primary.test(name) ? 0 : secondary.test(name) ? 1 : 2;
 }
 
 function sportsChances(event, mode) {
@@ -1298,15 +1436,14 @@ function sportsResults(events, mode) {
 
 async function viewSportLeague(id, q, token) {
   const path = 'sports/' + id + (q.get('day') ? '?day=' + encodeURIComponent(q.get('day')) : '');
-  const [d, list] = await Promise.all([api(path), api('sports')]);
+  const [d, list] = await Promise.all([api(path), cachedApi('sports')]);
   if (token !== navToken) return;
-  const peers = list.leagues.filter(l => l.sport === d.sport);
+  const league = list.leagues.find(l => l.id === id);
   const cards = events => `<ul class="games sports-events">${events.map(e => sportsCard(e, d.mode)).join('')}</ul>`;
   const accuracy = (a, label) => `<div><div class="k">${label}</div><div class="v">${pct(a.pick_rate, 1)}</div>
     <div class="s">${a.correct} / ${a.events} winners · Brier ${a.brier ?? '–'}</div></div>`;
-  main.innerHTML = `<a class="crumb" href="#/sports">← All sports</a>
+  main.innerHTML = `${leagueTrail(league)}${leagueSections(league, false)}
     <div class="head"><div><h1>${esc(d.name)}</h1><p class="muted">${esc(d.sport)} · ${d.mode === 'field' ? 'Event winner probabilities' : 'Match winner probabilities'}</p></div></div>
-    <div class="controls sports-league-links">${peers.map(l => `<a href="${esc(l.href)}" ${l.id === id ? 'aria-current="page"' : ''}>${esc(l.name)}</a>`).join('')}</div>
     <form class="controls sports-date"><label>Schedule date (US Eastern) <input type="date" id="sports-day" value="${esc(d.day || '')}"></label><button type="submit">Go</button><a href="#/sports/${id}">Latest schedule</a></form>
     <p class="small ${d.stale || d.history_stale ? 'warn' : 'muted'}" role="status">${d.stale ? 'Score feed delayed. ' : ''}${d.history_stale ? 'History feed delayed. ' : ''}${d.checked_at ? 'Scores checked ' + esc(dateTimeFmt(new Date(d.checked_at * 1000).toISOString())) : 'Score feed unavailable.'} · Refreshes every minute while this page is open.</p>
     <h2>${d.day ? esc(dayFmt(d.day, {month: 'short', day: 'numeric', year: 'numeric'})) : 'Latest schedule from ESPN'}</h2>
@@ -1329,7 +1466,7 @@ async function viewSportLeague(id, q, token) {
 
 function refreshSports(hash = location.hash) {
   clearTimeout(sportsRefreshTimer);
-  if (!/^#\/sports\//.test(hash) || hash !== location.hash) return;
+  if (!/^#\/sports\/[a-z0-9-]+(?:\?|$)/.test(hash) || hash !== location.hash) return;
   if (document.hidden) {
     sportsRefreshTimer = setTimeout(() => refreshSports(hash), 60000);
     return;
@@ -1342,7 +1479,9 @@ window.addEventListener('online', () => refreshSports());
 
 // ---------- router ----------
 const routes = [
-  [/^\/sports$/, (m, q, token) => viewSports(q, token), 'sports', 'All sports'],
+  [/^\/sports$/, (m, q, token) => viewSports(q, token), 'sports', 'Type of sports'],
+  [/^\/sports\/([\w.-]+)\/athletes$/, (m, q, token) => viewAthletes(m[1], q, token), 'sports', 'Players'],
+  [/^\/sports\/([\w.-]+)\/athletes\/([\w-]+)$/, (m, q, token) => viewAthlete(m[1], m[2], q, token), 'sports', 'Player'],
   [/^\/sports\/([a-z0-9-]+)$/, (m, q, token) => viewSportLeague(m[1], q, token), 'sports', 'Sports predictions'],
   [/^\/nba\/games$/, (m, q, token) => viewGames(q, token), 'games', 'Games'],
   [/^\/nba\/game\/(\w+)$/, (m, q, token) => viewGame(m[1], token), 'games', 'Game'],
@@ -1372,12 +1511,14 @@ async function route(quiet) {
   clearTimeout(retryTimer);
   clearTimeout(sportsRefreshTimer);
   const token = ++navToken;
-  const raw = location.hash.replace(/^#/, '') || '/nba/games';
+  const raw = location.hash.replace(/^#/, '') || '/sports';
   const [path, qs] = raw.split('?');
   const q = new URLSearchParams(qs || '');
   const hit = routes.find((r) => r[0].test(path));
-  if (!hit) { location.hash = '#/nba/games'; return; }
-  document.querySelectorAll('.nav a').forEach((a) => (a.dataset.nav === hit[2] ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  if (!hit) { location.hash = '#/sports'; return; }
+  const topLink = $('.nav a');
+  if (path === '/sports' && !q.has('sport')) topLink.setAttribute('aria-current', 'page');
+  else topLink.removeAttribute('aria-current');
   if (!main.innerHTML) main.innerHTML = '<p class="empty">Loading…</p>';
   // Entrance animations play when the reader navigates, not when data refreshes in the background.
   main.classList.remove('enter');
@@ -1389,6 +1530,12 @@ async function route(quiet) {
   try {
     await hit[1](hit[0].exec(path), q, token);
     if (token !== navToken) return;
+    if (path.startsWith('/nba/')) {
+      main.insertAdjacentHTML('afterbegin', `${leagueTrail({sport: 'Basketball'})}
+        <nav class="controls sports-league-links" aria-label="NBA sections">
+          ${Object.entries(nbaSections).map(([id, title]) => `<a href="#/nba/${id}" ${hit[2] === id ? 'aria-current="page"' : ''}>${title}</a>`).join('')}
+        </nav>`);
+    }
     const h1 = $('h1', main);
     document.title = (h1 ? h1.textContent : hit[3]) + ' · StatPredict';
     window.scrollTo(0, keepScroll ?? 0);
@@ -1416,7 +1563,7 @@ async function route(quiet) {
       main.innerHTML = `<p class="empty">Loading game data from ESPN. The first load takes a few minutes.${esc(extra)}</p>`;
       retryTimer = setTimeout(route, 4000);
     } else {
-      main.innerHTML = `<div class="empty"><p>${e.status === 404 ? esc(e.message) + '.' : 'Could not load this page: ' + esc(e.message)}</p><p><a href="#/nba/games">Back to games</a></p></div>`;
+      main.innerHTML = `<div class="empty"><p>${e.status === 404 ? esc(e.message) + '.' : 'Could not load this page: ' + esc(e.message)}</p><p><a href="#/sports">Back to Type of sports</a></p></div>`;
     }
   } finally {
     clearTimeout(slow);
@@ -1455,8 +1602,8 @@ async function footer() {
       cache.forEach((v, key) => {
         if ((nbaChanged && key.startsWith('nba/')) || (footballChanged && key.startsWith('football/'))) v.at = 0;
       });
-      const footballPage = /^#\/football(?:[/?]|$)/.test(location.hash);
-      if (footballPage ? footballChanged : nbaChanged) route(true);
+      if ((footballChanged && /^#\/football(?:[/?]|$)/.test(location.hash)) ||
+          (nbaChanged && /^#\/nba\//.test(location.hash))) route(true);
     }
     if (s.built_at) builtAt = s.built_at;
     if (s.football?.built_at) footballBuiltAt = s.football.built_at;

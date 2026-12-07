@@ -100,7 +100,7 @@ def _timestamp(iso):
         return 0
 
 
-def _participant(c):
+def _participant(c, tennis=False):
     person = c.get("team") or c.get("athlete") or {}
     name = person.get("displayName") or person.get("fullName") or person.get("name")
     pid = c.get("id") or person.get("id")
@@ -108,9 +108,12 @@ def _participant(c):
         return None
     score = _number(c.get("score"))
     order = _number(c.get("order"))
-    return {"id": str(pid), "name": name, "side": c.get("homeAway"),
-            "score": score, "display_score": str(c.get("score", "")),
-            "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
+    result = {"id": str(pid), "name": name, "side": c.get("homeAway"),
+              "score": score, "display_score": str(c.get("score", "")),
+              "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
+    if tennis:
+        result["sets"] = [_number(s.get("value")) for s in c.get("linescores") or []]
+    return result
 
 
 def parse_events(payload, league):
@@ -133,7 +136,7 @@ def parse_events(payload, league):
             if sport == "Golf" and len(c.get("competitors", [])) < 3:
                 continue
             st = (c.get("status") or event.get("status") or {}).get("type") or {}
-            people = [_participant(x) for x in c.get("competitors", [])]
+            people = [_participant(x, sport == "Tennis") for x in c.get("competitors", [])]
             # A partial field or a TBD opponent cannot receive a forecast.
             complete_field = all(people) and len(people) >= 2
             people = [p for p in people if p]
@@ -176,7 +179,7 @@ def parse_events(payload, league):
 
 
 def _feed(league, dates=None, history=False, week=None):
-    version = 3 if league == "nascar" else 2
+    version = 3 if league in ("nascar", "atp", "wta") else 2
     key = f"v{version}:{league}:{dates or 'slate'}:{week or ''}"
     c = db.conn()
     with _locks[hash(key) % len(_locks)]:

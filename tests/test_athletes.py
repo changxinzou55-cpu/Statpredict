@@ -1,0 +1,88 @@
+"""Athlete profile regressions across providers and stat formats."""
+import json
+
+import pytest
+from fastapi import HTTPException
+
+from app import athlete_sources, athletes, sports
+
+
+def test_game_log_preserves_repeated_stats_and_drops_unplayed_events():
+    events = {
+        "completed": {"gameDate": "2026-09-22T00:00Z", "gameResult": "W", "opponent": {"displayName": "Away"}},
+        "future": {"gameDate": "2026-12-22T00:00Z"},
+    }
+    rows = [{"eventId": "completed", "stats": ["5", "-3", "2-5"]},
+            {"eventId": "future", "stats": ["0", "0", "0-0"]}]
+    game, = athletes.parse_game_log({
+        "labels": ["YDS", "YDS", "FG"], "displayNames": ["Passing Yards", "Rushing Yards", "Field Goals"],
+        "events": events, "seasonTypes": [{"categories": [{"events": rows}]}],
+    })
+    assert game["opponent"] == "Away"
+    result = athletes.performance([game])
+    assert result["columns"] == ["Passing Yards", "Rushing Yards", "Field Goals"]
+    assert result["games"][0]["stats"]["Field Goals"] == "2-5"
+    assert result["games"][0]["numeric"] == {"Passing Yards": 5, "Rushing Yards": -3}
+    assert result["metrics"][1]["recent"] == -3
+
+
+def test_rugby_summary_normalizes_nested_named_stats():
+    athlete = {"id": "1", "displayName": "A Player"}
+    stats = [{"displayName": "Tries", "value": 0}, {"displayName": "Tackles", "displayValue": "12"}]
+    data = {"boxscore": {"players": [{
+        "team": {"id": "4"}, "statistics": [{"name": "general", "athletes": [
+            {"athlete": athlete, "statistics": [{"name": "general", "stats": stats}]},
+            {"athlete": {"id": "2", "displayName": "Sub"}, "didNotPlay": True},
+        ]}],
+    }]}}
+    assert athletes._team_box(data, "4")["1"]["stats"] == {"Tries": 0, "Tackles": "12"}
+    assert "2" not in athletes._team_box(data, "4")
+    assert athletes._team_box(data, "5") == {}
+
+
+def test_individual_log_maps_tennis_sets_and_match_results(monkeypatch):
+    competitors = [
+        {"id": "1", "athlete": {"displayName": "Sam Player"}, "winner": True,
+         "linescores": [{"value": 7}, {"value": 6}]},
+        {"id": "2", "athlete": {"displayName": "Another Player", "id": "2"},
+         "linescores": [{"value": 6}, {"value": 3}]},
+    ]
+    parsed = sports.parse_events({"events": [{"competitions": [{
+        "id": "event", "date": "2026-03-03T00:00Z", "competitors": competitors,
+        "type": {"slug": "mens-singles"}, "status": {"type": {"state": "post", "completed": True}},
+    }]}]}, "atp")
+    monkeypatch.setattr(sports, "_history", lambda *args: (parsed, None, False, None, False))
+    row, = athletes._individual_results("atp", "1")
+    assert row["score"] == "7–6 6–3"
+    assert row["stats"] == {"Games won": 13, "Sets won": 2, "Win": 1}
+
+
+def test_pll_reads_all_players_from_league_payload():
+    url = "https://img.premierlacrosseleague.com/Players/2026/a-player.webp"
+    records = [
+        {"firstName": "A", "lastName": "Player", "slug": "a-player",
+         "profileUrl": url, "stats": {"gamesPlayed": 4, "goals": 3}},
+        {"firstName": "B", "lastName": "Player", "slug": "b-player",
+         "profileUrl": "https://unlisted.example/a.png", "stats": {"gamesPlayed": 0, "goals": 0}},
+    ]
+    html = f'<script>self.__next_f.push({json.dumps([1, json.dumps({"initialPlayers": records})])})</script>'
+    first, second = athlete_sources.parse_pll(html)
+    assert first["photo"] == "https://premierlacrosseleague.com/api/pll-image/Players/2026/a-player.webp"
+    assert first["season_stats"] == {"League season totals": {"Games played": 4, "Goals": 3}}
+    assert second["photo"] is None
+    assert second["season_stats"] == {}
+
+
+def test_routes_enforce_league_membership_and_return_unavailable_data(monkeypatch):
+    monkeypatch.setattr(athletes, "_cached", lambda *args, **kwargs: [
+        {"id": "a-player", "name": "A Player", "photo": None, "season_stats": {}},
+    ])
+    directory = athletes.athlete_directory("volleyball", None)
+    assert directory["athletes"] == [{"id": "a-player", "name": "A Player", "photo": None}]
+    detail = athletes.athlete_profile("volleyball", "a-player", None)
+    assert detail["games"] == []
+    assert detail["shooting"] is None
+    for league, aid in [("volleyball", "unknown"), ("unknown", "a-player")]:
+        with pytest.raises(HTTPException) as error:
+            athletes.athlete_profile(league, aid, None)
+        assert error.value.status_code == 404

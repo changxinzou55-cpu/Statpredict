@@ -20,11 +20,13 @@
 }
 
 /* Multi-sport directory and event forecasts. */
-.sports-filters label, .sports-date label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sports-filters input[type="search"] { min-width: 0; max-width: 100%; }
-.sports-directory { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 20px; }
-.sports-leagues { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.sports-leagues .game { display: flex; justify-content: space-between; gap: 12px; }
+.sports-date label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sports-directory { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 252px), 1fr)); gap: 10px; }
+.sports-leagues { list-style: none; padding: 0; margin: 0; }
+.sports-leagues .game { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; }
+.sport-tile { min-height: 64px; }
+.sport-tile .small, .athlete-card .small { display: block; margin-top: 3px; }
+.league-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
 .sports-league-links a { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); text-decoration: none; }
 .sports-league-links a[aria-current] { background: var(--accent); color: var(--accent-fg); }
 .sports-events { margin-top: 14px; }
@@ -38,8 +40,13 @@
 .sports-track i { display: block; height: 100%; background: var(--accent); }
 .sports-model { margin: 12px 0 0; }
 .sports-event details { margin-top: 12px; }
-.sport-group[hidden], .sports-leagues li[hidden] { display: none; }
-.sports-directory ~ .notice h2 { margin-top: 0; }
+.athlete-card { min-height: 70px; }
+.athlete-card > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.athlete-card .player-portrait { flex: 0 0 60px; width: 60px; height: 44px; background: #405670; font-size: 16px; }
+.athlete-season { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.athlete-season caption { text-align: left; font-weight: 600; padding: 8px 0; }
+#more-athletes { margin-top: 12px; }
+#athlete-team, #athlete-search, #athlete-stat { max-width: min(100%, 260px); }
 .sports-date { margin-top: 12px; }
 .sports-date input { padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; max-width: 100%; }
 .sports-event summary, .notice summary { cursor: pointer; }
