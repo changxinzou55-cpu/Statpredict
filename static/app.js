@@ -1238,7 +1238,6 @@ async function viewSports(q, token) {
   $('.sports-filters').addEventListener('submit', e => e.preventDefault());
   $('#sport-filter').addEventListener('change', filter);
   $('#league-search').addEventListener('input', filter);
-  $('.sports-filters').addEventListener('submit', e => { e.preventDefault(); filter(); });
 }
 
 function sportsChances(event, mode) {
