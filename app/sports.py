@@ -180,8 +180,11 @@ def parse_events(payload, league):
                 "field_complete": complete_field and (mode == "field" or len(people) == 2),
                 "neutral": bool(c.get("neutralSite")), "outcome": outcome if done else [],
             }
-            if sport == "Golf" and event.get("id") and str(event["id"]) != str(c["id"]):
-                result[str(c["id"])]["tournament_id"] = str(event["id"])
+            if sport == "Golf":
+                # ESPN encodes the tournament's calendar date at Eastern midnight.
+                result[str(c["id"])]["day"] = (event.get("date") or start)[:10]
+                if event.get("id") and str(event["id"]) != str(c["id"]):
+                    result[str(c["id"])]["tournament_id"] = str(event["id"])
     return sorted(result.values(), key=lambda e: (e["date"], e["id"]))
 
 

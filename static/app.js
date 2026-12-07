@@ -188,6 +188,8 @@ function hrefToApi(href) {
 const dayFmt = (day, opts) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', ...opts });
 const dateTimeFmt = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const shortDate = (iso, opts = {}) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...opts });
+const eventDateFmt = (event, opts = {}) => event.day
+  ? dayFmt(event.day, { month: 'short', day: 'numeric', ...opts }) : shortDate(event.date, opts);
 const localTipoff = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // ---------- probability helpers (same formulas as the server) ----------
@@ -547,8 +549,7 @@ function historyChart(log, stat, averageLine, count, options = {}) {
   const y = (value) => options.invert ? T + (H - T - B) * (value - min) / (max - min)
     : T + (H - T - B) * (max - value) / (max - min);
   const every = Math.max(1, Math.ceil((games.length - 1) / (narrow ? 4 : 7)));
-  const displayDate = (r, opts) => r.date ? shortDate(r.date, opts) : dayFmt(r.day, opts);
-  const gameLabel = (r) => `${displayDate(r, { month: 'short', day: 'numeric' })} ${options.label ? '·' : r.home ? 'vs' : 'at'} ${r.opp || 'opponent'}`;
+  const gameLabel = (r) => `${eventDateFmt(r)} ${options.label ? '·' : r.home ? 'vs' : 'at'} ${r.opp || 'opponent'}`;
   const grid = Array.from({ length: (max - min) / step + 1 }, (_, i) => {
     const v = min + i * step;
     return `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
@@ -557,7 +558,7 @@ function historyChart(log, stat, averageLine, count, options = {}) {
   const points = games.map((r, i) => {
     const value = r.stats[stat], projected = r.proj?.[stat], cx = x(i);
     const caption = `${gameLabel(r)}, ${value} ${label.toLowerCase()}${projected == null ? '' : `, projected ${f1(projected)}`}`;
-    const date = displayDate(r, { month: 'numeric', day: 'numeric' });
+    const date = eventDateFmt(r, { month: 'numeric' });
     const showDate = i === 0 || i === games.length - 1 || (i % every === 0 && i < games.length - 2);
     const point = `<title>${esc(caption)}</title>
       <circle class="history-hit" cx="${cx}" cy="${y(value)}" r="9"/><circle class="history-point" cx="${cx}" cy="${y(value)}" r="3.5"/>
@@ -1358,7 +1359,7 @@ async function viewAthlete(id, aid, q, token) {
       <caption class="skip">Recorded player statistics by event</caption><thead><tr>
         <th scope="col">Date</th><th scope="col" class="l">Opponent or event</th><th scope="col">Result</th>
         ${d.columns.map(k => `<th scope="col">${esc(k)}</th>`).join('')}</tr></thead>
-      <tbody>${d.games.map(row => `<tr><th scope="row">${esc(shortDate(row.date, {year: 'numeric'}))}</th>
+      <tbody>${d.games.map(row => `<tr><th scope="row">${esc(eventDateFmt(row, {year: 'numeric'}))}</th>
         <td class="l">${esc(row.opponent)}</td><td>${esc([row.result, row.score].filter(Boolean).join(' ') || '–')}</td>
         ${d.columns.map(k => `<td>${esc(row.stats[k] ?? '–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : '<p class="empty">No verified event-by-event statistics are available for this player.</p>'}
@@ -1368,7 +1369,7 @@ async function viewAthlete(id, aid, q, token) {
     const chart = $('#athlete-history'), stat = $('#athlete-stat'), count = $('#athlete-events');
     const draw = () => {
       const m = metrics[stat.value];
-      const log = d.games.map(row => ({ date: row.date, opp: row.opponent,
+      const log = d.games.map(row => ({ date: row.date, day: row.day, opp: row.opponent,
         played: true, stats: { [m.key]: row.numeric?.[m.key] } }));
       chart.innerHTML = historyChart(log, m.key, m.average, Number(count.value),
         { label: m.key, invert: m.key === 'Finish position' });
@@ -1409,7 +1410,7 @@ function sportsCard(event, mode) {
   const status = event.state === 'in' ? 'live' : event.completed ? 'final' : '';
   const result = event.completed ? `Winner · ${winners}` : event.state === 'in' ? 'In progress' : 'Scheduled';
   const label = event.source === 'saved' ? 'Saved before start' : event.source === 'historical' ? 'Historical reconstruction' : 'Pre-event forecast';
-  return `<li><article class="sports-event game"><div class="sports-event-meta"><span>${esc(dateTimeFmt(event.date))}</span><span class="game-status ${status}">${esc(event.status)}</span></div>
+  return `<li><article class="sports-event game"><div class="sports-event-meta"><span>${esc(event.day ? eventDateFmt(event, {weekday: 'short'}) : dateTimeFmt(event.date))}</span><span class="game-status ${status}">${esc(event.status)}</span></div>
     <h3>${esc(title)}</h3>${mode === 'pair' ? `<p class="muted small">${esc(event.name)}${event.group_name ? ' · ' + esc(event.group_name) : ''}</p>` : ''}
     <p class="sports-result ${event.completed && pick ? (event.outcome.includes(pick.id) ? 'good' : 'bad') : ''}">${esc(result)}</p>
     ${mode === 'pair' && event.state !== 'pre' ? `<p class="small">${event.participants.map(p => `${esc(p.name)} ${esc(p.display_score)}`).join(' · ')}</p>` : ''}
@@ -1426,7 +1427,7 @@ function sportsResults(events, mode) {
     const pick = event.prediction && [...event.prediction.chances].sort((a, b) => b.p - a.p)[0];
     const called = pick && event.outcome.includes(pick.id);
     const name = mode === 'field' ? event.name : event.participants.map(p => p.name).join(' vs ');
-    return `<tr><th scope="row">${esc(shortDate(event.date))}</th><td class="l">${esc(name)}</td>
+    return `<tr><th scope="row">${esc(eventDateFmt(event))}</th><td class="l">${esc(name)}</td>
       <td class="l">${pick ? esc(pick.name || names[pick.id] || pick.id) : 'Insufficient history'}${pick ? `<br><span class="small muted">${event.source === 'saved' ? 'Saved before start' : 'Historical reconstruction'}</span>` : ''}</td>
       <td>${pick ? pct(pick.p, 1) : '–'}</td><td class="l">${esc(event.outcome.map(id => names[id] || id).join(', '))}</td>
       <td class="${pick ? called ? 'good' : 'bad' : 'muted'}">${pick ? called ? 'Called' : 'Missed' : '–'}</td></tr>`;

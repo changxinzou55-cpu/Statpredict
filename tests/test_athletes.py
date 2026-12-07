@@ -86,8 +86,9 @@ def test_golf_uses_official_finishing_status(monkeypatch, position, status, comp
         "position": {"displayName": position, "id": "4"},
         "type": {"state": "post", "completed": completed}, "displayValue": status,
     })
-    event = {"id": "1", "name": "Masters Tournament", "date": "2026-04-09T13:00Z"}
+    event = {"id": "1", "name": "Masters Tournament", "date": "2026-04-09T04:00Z", "day": "2026-04-09"}
     row = athletes._golf_result("pga", event, {"id": "7", "order": 4, "score": -10})
+    assert row["day"] == "2026-04-09"
     assert row["stats"] == stats
     assert row["result"] == (None if completed else status)
     annotated = athletes.performance([row])["games"][0]

@@ -284,7 +284,8 @@ def _golf_result(league, event, person):
         stats["Finish position"] = official["position"]
         if person["score"] is not None:
             stats["Score to par"] = person["score"]
-    return {"event_id": event_id, **_game_row(event["date"], event["name"], official.get("result"), None, stats)}
+    return {"event_id": event_id, "day": event["day"],
+            **_game_row(event["date"], event["name"], official.get("result"), None, stats)}
 
 
 def _individual_results(league, aid):

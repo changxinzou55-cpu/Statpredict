@@ -61,6 +61,7 @@ def test_golf_preserves_leaderboard_order_and_skips_match_play():
     data = {"events": [{"endDate": "2026-01-05T00:00Z", "competitions": [comp, {**comp, "id": "match", "competitors": people[:2]}]}]}
     event, = sports.parse_events(data, "pga")
     assert event["outcome"] == ["winner"]
+    assert event["day"] == "2026-01-01"
     assert [p["id"] for p in event["participants"]] == ["winner", "second", "cut"]
     assert event["participants"][1]["score"] == 0
     assert event["end"] == sports._timestamp("2026-01-05T00:00Z")
