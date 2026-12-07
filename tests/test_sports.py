@@ -76,6 +76,18 @@ def test_race_with_positions_but_no_winner_flag_uses_first_place():
     assert event["outcome"] == ["winner"]
 
 
+def test_nascar_excludes_daytona_duels_with_no_session_type():
+    people = [{"id": pid, "athlete": {"displayName": pid}, "order": place}
+              for pid, place in [("winner", 1), ("runner-up", 2)]]
+    race = {"date": "2026-02-15T18:30Z", "competitors": people,
+            "status": {"type": {"state": "post", "completed": True}}}
+    data = {"events": [{"name": name, "competitions": [{**race, "id": str(i)}]}
+                       for i, name in enumerate(["Duel #1", "Daytona Duel #2", "Daytona 500"])]}
+    event, = sports.parse_events(data, "nascar")
+    assert event["name"] == "Daytona 500"
+    assert event["completed"]
+
+
 def test_field_probabilities_sum_to_one_without_using_current_result():
     earlier = history()
     for event in earlier:

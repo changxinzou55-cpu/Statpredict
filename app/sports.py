@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import math
+import re
 import threading
 import time
 from collections import defaultdict
@@ -117,6 +118,9 @@ def parse_events(payload, league):
     sport, _, _, mode = LEAGUES[league]
     result = {}
     for event in payload.get("events", []):
+        # ESPN lists Daytona's split-field qualifiers without a session type.
+        if league == "nascar" and re.search(r"\bduels?\b", event.get("name") or "", re.IGNORECASE):
+            continue
         competitions = list(event.get("competitions") or [])
         for group in event.get("groupings") or []:
             competitions += group.get("competitions") or []
@@ -172,7 +176,8 @@ def parse_events(payload, league):
 
 
 def _feed(league, dates=None, history=False, week=None):
-    key = f"v2:{league}:{dates or 'slate'}:{week or ''}"
+    version = 3 if league == "nascar" else 2
+    key = f"v{version}:{league}:{dates or 'slate'}:{week or ''}"
     c = db.conn()
     with _locks[hash(key) % len(_locks)]:
         row = c.execute("SELECT * FROM sports_feeds WHERE key=?", (key,)).fetchone()
