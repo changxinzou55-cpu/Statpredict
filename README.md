@@ -1,12 +1,13 @@
 # StatPredict
 
-Player and game predictions for the NBA (main) and Europe's top five football leagues, checked against real results.
+Sports forecasts and real results across 17 sports and 30 competitions. NBA player projections and Europe's top five football leagues retain their detailed analysis pages. The **All sports** directory adds NFL, MLB, NHL, tennis singles, golf stroke play, racing, UFC, rugby, college sports and more. The directory lists the current coverage and data gaps.
 
 - Data: ESPN's public JSON feeds (no key). Stored in SQLite under `~/statpredict-data` (override with `STATPREDICT_DATA_DIR`).
 - Run: `pip install -r requirements.txt`, then `python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8100`.
   The first start backfills two earlier NBA seasons (a few minutes); after that it refreshes every 5 minutes.
 - Model: `app/nba_model.py` (NBA), `app/playoffs.py` (season and playoff simulation for title odds), `app/soccer.py` (football). Settings live in `app/params.json`;
   re-tune on a past season with `python3 -m scripts.tune`.
+- Multi-sport models: `app/sports.py` uses earlier completed results for baseline Elo matchup probabilities and recent finishing-position form for field events. New league pages show sample sizes, historical checks and saved pre-event forecasts separately. Schedules refresh every minute while viewed, shared server caches refresh scores after 45 seconds and history after six hours. Pre-event forecasts are saved on the first qualifying visit and require persistent storage to survive a hosting restart. Incomplete fields or insufficient history show an explanation. Data coverage varies by league and may be capped by ESPN.
 - Tests: `python3 -m pytest -q tests`.
 
 ## Public hosting

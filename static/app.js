@@ -157,6 +157,11 @@ function rerender(path) { if (currentPaths.includes(path)) route(true); }
 function hrefToApi(href) {
   const h = (href || '').replace(/^.*#/, '');
   let m;
+  if (h === '/sports') return 'sports';
+  if ((m = /^\/sports\/([a-z0-9-]+)(?:\?|$)/.exec(h))) {
+    const day = new URLSearchParams(h.split('?')[1] || '').get('day');
+    return 'sports/' + m[1] + (day ? '?day=' + encodeURIComponent(day) : '');
+  }
   if ((m = /^\/nba\/game\/(\w+)/.exec(h))) return 'nba/game/' + m[1];
   if ((m = /^\/nba\/player\/(\w+)/.exec(h))) return 'nba/player/' + m[1];
   if ((m = /^\/football\/match\/(\w+)/.exec(h))) return 'football/match/' + m[1];
@@ -1197,8 +1202,141 @@ async function viewMatch(id, token) {
     <h2>Form</h2><div class="cols">${form('home')}${form('away')}</div>`;
 }
 
+// ---------- all sports ----------
+let sportsRefreshTimer = 0;
+
+async function viewSports(q, token) {
+  const d = await api('sports');
+  if (token !== navToken) return;
+  const sports = [...new Set(d.leagues.map(l => l.sport))];
+  main.innerHTML = `<div class="head"><div><h1>All sports</h1>
+    <p class="muted">Choose a sport and league to see forecasts and real results.</p></div></div>
+    <form class="controls sports-filters" role="search">
+      <label>Sport <select id="sport-filter"><option value="">All sports</option>${sports.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
+      <label>Find a league <input id="league-search" type="search" placeholder="NBA, NFL, tennis…" autocomplete="off"></label>
+    </form>
+    <p class="muted small">${sports.length} sports · ${d.leagues.length} competitions · ${esc(d.source)}</p>
+    <div class="sports-directory">${sports.map(s => `<section class="sport-group" data-sport="${esc(s)}"><h2>${esc(s)}</h2>
+      <ul class="sports-leagues">${d.leagues.filter(l => l.sport === s).map(l => `<li data-search="${esc((s + ' ' + l.name + ' ' + l.id).toLowerCase())}"><a class="game" href="${esc(l.href)}">${esc(l.name)}<span aria-hidden="true">→</span></a></li>`).join('')}</ul></section>`).join('')}</div>
+    <p id="sports-empty" class="empty" hidden>No leagues match this search.</p>
+    <section class="notice"><h2>Coverage</h2><p>${esc(d.coverage_note)}</p>
+    <p>NBA pages include player stat projections, shot charts and title odds. The other sports pages focus on event winners, probabilities and results. Forecasts appear when the available history supports them.</p></section>`;
+  const filter = () => {
+    const sport = $('#sport-filter').value, search = $('#league-search').value.trim().toLowerCase();
+    let shown = 0;
+    main.querySelectorAll('.sport-group').forEach(group => {
+      let count = 0;
+      group.querySelectorAll('li').forEach(li => {
+        li.hidden = Boolean((sport && sport !== group.dataset.sport) || !li.dataset.search.includes(search));
+        if (!li.hidden) count++;
+      });
+      group.hidden = !count;
+      shown += count;
+    });
+    $('#sports-empty').hidden = shown > 0;
+  };
+  $('.sports-filters').addEventListener('submit', e => e.preventDefault());
+  $('#sport-filter').addEventListener('change', filter);
+  $('#league-search').addEventListener('input', filter);
+  $('.sports-filters').addEventListener('submit', e => { e.preventDefault(); filter(); });
+}
+
+function sportsChances(event, mode) {
+  const pred = event.prediction;
+  if (!pred) return `<p class="muted small">${esc(event.prediction_note)}</p>`;
+  const names = Object.fromEntries(event.participants.map(p => [p.id, p.name]));
+  names.draw = 'Draw';
+  const sorted = [...pred.chances].sort((a, b) => b.p - a.p);
+  const bars = sorted.slice(0, mode === 'field' ? 5 : 3).map(c => `<div class="sports-chance">
+    <span>${esc(c.name || names[c.id] || c.id)}${mode === 'pair' && c.id !== 'draw' ? `<br><span class="muted">${pred.sample[c.id] || 0} earlier matches</span>` : ''}</span><div class="sports-track"><i style="width:${c.p * 100}%"></i></div><b>${pct(c.p, 1)}</b></div>`).join('');
+  return `<div class="sports-probabilities">${bars}</div>${mode === 'field' ? `<details><summary>All ${sorted.length} entrants</summary>
+    <div class="scroll"><table class="t wrap-sm"><thead><tr><th scope="col">Entrant</th><th scope="col">Win chance</th><th scope="col">Earlier events</th></tr></thead>
+    <tbody>${sorted.map(c => `<tr><th scope="row">${esc(c.name || names[c.id] || c.id)}</th><td>${pct(c.p, 1)}</td><td>${pred.sample[c.id] || 0}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
+}
+
+function sportsCard(event, mode) {
+  const names = Object.fromEntries(event.participants.map(p => [p.id, p.name]));
+  names.draw = 'Draw';
+  const pred = event.prediction;
+  const pick = pred && [...pred.chances].sort((a, b) => b.p - a.p)[0];
+  const winners = event.outcome.map(id => names[id] || id).join(', ');
+  const title = mode === 'pair' ? event.participants.map(p => p.name).join(' vs ') : event.name;
+  const status = event.state === 'in' ? 'live' : event.completed ? 'final' : '';
+  const result = event.completed ? `Winner · ${winners}` : event.state === 'in' ? 'In progress' : 'Scheduled';
+  const label = event.source === 'saved' ? 'Saved before start' : event.source === 'historical' ? 'Historical reconstruction' : 'Pre-event forecast';
+  return `<li><article class="sports-event game"><div class="sports-event-meta"><span>${esc(dateTimeFmt(event.date))}</span><span class="game-status ${status}">${esc(event.status)}</span></div>
+    <h3>${esc(title)}</h3>${mode === 'pair' ? `<p class="muted small">${esc(event.name)}${event.group_name ? ' · ' + esc(event.group_name) : ''}</p>` : ''}
+    <p class="sports-result ${event.completed && pick ? (event.outcome.includes(pick.id) ? 'good' : 'bad') : ''}">${esc(result)}</p>
+    ${mode === 'pair' && event.state !== 'pre' ? `<p class="small">${event.participants.map(p => `${esc(p.name)} ${esc(p.display_score)}`).join(' · ')}</p>` : ''}
+    ${pred ? `<p class="small muted">${label}${event.saved_at ? ' · ' + esc(dateTimeFmt(new Date(event.saved_at * 1000).toISOString())) : ''}</p>` : ''}
+    ${sportsChances(event, mode)}
+    ${pred ? `<p class="small muted sports-model">${esc(pred.method)} · ${pred.history_events} earlier events</p>` : ''}</article></li>`;
+}
+
+function sportsResults(events, mode) {
+  if (!events.length) return '<p class="muted">No completed results available in this history window.</p>';
+  const rows = events.map(event => {
+    const names = Object.fromEntries(event.participants.map(p => [p.id, p.name]));
+    names.draw = 'Draw';
+    const pick = event.prediction && [...event.prediction.chances].sort((a, b) => b.p - a.p)[0];
+    const called = pick && event.outcome.includes(pick.id);
+    const name = mode === 'field' ? event.name : event.participants.map(p => p.name).join(' vs ');
+    return `<tr><th scope="row">${esc(shortDate(event.date))}</th><td class="l">${esc(name)}</td>
+      <td class="l">${pick ? esc(pick.name || names[pick.id] || pick.id) : 'Insufficient history'}${pick ? `<br><span class="small muted">${event.source === 'saved' ? 'Saved before start' : 'Historical reconstruction'}</span>` : ''}</td>
+      <td>${pick ? pct(pick.p, 1) : '–'}</td><td class="l">${esc(event.outcome.map(id => names[id] || id).join(', '))}</td>
+      <td class="${pick ? called ? 'good' : 'bad' : 'muted'}">${pick ? called ? 'Called' : 'Missed' : '–'}</td></tr>`;
+  }).join('');
+  return `<div class="scroll"><table class="t wrap-sm"><caption class="skip">Predicted winners compared with final results</caption><thead><tr>
+    <th scope="col">Date</th><th scope="col" class="l">Event</th><th scope="col" class="l">Predicted winner</th><th scope="col">Win chance</th><th scope="col" class="l">Actual winner</th><th scope="col">Pick</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+async function viewSportLeague(id, q, token) {
+  const path = 'sports/' + id + (q.get('day') ? '?day=' + encodeURIComponent(q.get('day')) : '');
+  const [d, list] = await Promise.all([api(path), api('sports')]);
+  if (token !== navToken) return;
+  const peers = list.leagues.filter(l => l.sport === d.sport);
+  const cards = events => `<ul class="games sports-events">${events.map(e => sportsCard(e, d.mode)).join('')}</ul>`;
+  const accuracy = (a, label) => `<div><div class="k">${label}</div><div class="v">${pct(a.pick_rate, 1)}</div>
+    <div class="s">${a.correct} / ${a.events} winners · Brier ${a.brier ?? '–'}</div></div>`;
+  main.innerHTML = `<a class="crumb" href="#/sports">← All sports</a>
+    <div class="head"><div><h1>${esc(d.name)}</h1><p class="muted">${esc(d.sport)} · ${d.mode === 'field' ? 'Event winner probabilities' : 'Match winner probabilities'}</p></div></div>
+    <div class="controls sports-league-links">${peers.map(l => `<a href="${esc(l.href)}" ${l.id === id ? 'aria-current="page"' : ''}>${esc(l.name)}</a>`).join('')}</div>
+    <form class="controls sports-date"><label>Schedule date (US Eastern) <input type="date" id="sports-day" value="${esc(d.day || '')}"></label><button type="submit">Go</button><a href="#/sports/${id}">Latest schedule</a></form>
+    <p class="small ${d.stale || d.history_stale ? 'warn' : 'muted'}" role="status">${d.stale ? 'Score feed delayed. ' : ''}${d.history_stale ? 'History feed delayed. ' : ''}${d.checked_at ? 'Scores checked ' + esc(dateTimeFmt(new Date(d.checked_at * 1000).toISOString())) : 'Score feed unavailable.'} · Refreshes every minute while this page is open.</p>
+    <h2>${d.day ? esc(dayFmt(d.day, {month: 'short', day: 'numeric', year: 'numeric'})) : 'Latest schedule from ESPN'}</h2>
+    ${d.events.length ? cards(d.events) : '<p class="empty">No events supplied for this schedule. Try another date or league.</p>'}
+    <h2>Prediction accuracy</h2><p class="muted small">Latest ${d.recent.length} completed events available in this feed. Historical reconstructions use earlier results and estimated finish times.</p>
+    <div class="band">${accuracy(d.accuracy.saved, 'Saved pre-event picks')}${accuracy(d.accuracy.historical, 'Historical reconstructions')}</div>
+    <h2>Recent results</h2>${sportsResults(d.recent, d.mode)}
+    <details class="notice"><summary>Model and data coverage</summary><p>${esc(d.method_note)}</p>
+    <p>${d.history_events} completed events available since ${esc(d.history_from)}.${d.history_limited ? ' The feed reached its event limit, so history is partial.' : ''}</p>
+    <p>${d.history_checked_at ? 'History checked ' + esc(dateTimeFmt(new Date(d.history_checked_at * 1000).toISOString())) + '.' : 'History unavailable.'} Source · ${esc(d.source)}.</p></details>`;
+  $('.sports-date').addEventListener('submit', e => {
+    e.preventDefault();
+    const day = $('#sports-day').value;
+    location.hash = '#/sports/' + id + (day ? '?day=' + day : '');
+  });
+  const hash = location.hash;
+  sportsRefreshTimer = setTimeout(() => refreshSports(hash), 60000);
+}
+
+function refreshSports(hash = location.hash) {
+  clearTimeout(sportsRefreshTimer);
+  if (!/^#\/sports\//.test(hash) || hash !== location.hash) return;
+  if (document.hidden) {
+    sportsRefreshTimer = setTimeout(() => refreshSports(hash), 60000);
+    return;
+  }
+  cache.delete(hrefToApi(hash));
+  route(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSports(); });
+window.addEventListener('online', () => refreshSports());
+
 // ---------- router ----------
 const routes = [
+  [/^\/sports$/, (m, q, token) => viewSports(q, token), 'sports', 'All sports'],
+  [/^\/sports\/([a-z0-9-]+)$/, (m, q, token) => viewSportLeague(m[1], q, token), 'sports', 'Sports predictions'],
   [/^\/nba\/games$/, (m, q, token) => viewGames(q, token), 'games', 'Games'],
   [/^\/nba\/game\/(\w+)$/, (m, q, token) => viewGame(m[1], token), 'games', 'Game'],
   [/^\/nba\/players$/, (m, q, token) => viewPlayers(q, token), 'players', 'Player projections'],
@@ -1216,6 +1354,7 @@ let navToken = 0, retryTimer = null;
 const bar = $('#bar');
 async function route(quiet) {
   clearTimeout(retryTimer);
+  clearTimeout(sportsRefreshTimer);
   const token = ++navToken;
   const raw = location.hash.replace(/^#/, '') || '/nba/games';
   const [path, qs] = raw.split('?');
@@ -1264,8 +1403,8 @@ function stamp(t) {
   if (!refreshedAt) { el.textContent = ''; return; }
   const when = new Date(refreshedAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const behind = Date.now() / 1000 - refreshedAt > EVERY * 3;
-  el.textContent = behind ? `Model update pending · last refresh ${when}.`
-    : `Prediction model updated ${when}.`;
+  el.textContent = behind ? `NBA model update pending · last refresh ${when}.`
+    : `NBA prediction model updated ${when}.`;
   el.classList.toggle('warn', behind);
 }
 let polling = false;

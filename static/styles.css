@@ -18,6 +18,33 @@
   --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, "Songti SC", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
+
+/* Multi-sport directory and event forecasts. */
+.sports-filters label, .sports-date label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sports-filters input[type="search"] { min-width: 0; max-width: 100%; }
+.sports-directory { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 20px; }
+.sports-leagues { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.sports-leagues .game { display: flex; justify-content: space-between; gap: 12px; }
+.sports-league-links a { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); text-decoration: none; }
+.sports-league-links a[aria-current] { background: var(--accent); color: var(--accent-fg); }
+.sports-events { margin-top: 14px; }
+.sports-event { overflow-wrap: anywhere; }
+.sports-event h3 { margin: 12px 0 8px; }
+.sports-event-meta { display: flex; justify-content: space-between; align-items: start; gap: 8px; color: var(--text-muted); font-size: 12px; }
+.sports-result { font-weight: 600; }
+.sports-chance { display: grid; grid-template-columns: minmax(0, 1fr) 70px 54px; align-items: center; gap: 8px; margin: 8px 0; font-size: 12px; }
+.sports-chance b { text-align: right; }
+.sports-track { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.sports-track i { display: block; height: 100%; background: var(--accent); }
+.sports-model { margin: 12px 0 0; }
+.sports-event details { margin-top: 12px; }
+.sport-group[hidden], .sports-leagues li[hidden] { display: none; }
+.sports-directory ~ .notice h2 { margin-top: 0; }
+.sports-date { margin-top: 12px; }
+.sports-date input { padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; max-width: 100%; }
+.sports-event summary, .notice summary { cursor: pointer; }
+.sports-event details p, .notice details p { margin-top: 10px; }
+@media (max-width: 380px) { .sports-chance { grid-template-columns: minmax(0, 1fr) 45px 48px; } }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #141311;
