@@ -259,9 +259,10 @@ def _individual_directory(league):
             if not event["field_complete"]:
                 continue
             for person in event["participants"]:
-                players[person["id"]] = {"id": person["id"], "name": person["name"]}
+                if not person.get("is_team"):
+                    players[person["id"]] = {"id": person["id"], "name": person["name"]}
         return list(players.values())
-    return _cached(f"entrants:{league}", load, ttl=3600) or []
+    return _cached(f"entrants-v2:{league}", load, ttl=3600) or []
 
 
 def _golf_result(league, event, person):
@@ -292,7 +293,7 @@ def _individual_results(league, aid):
     for event in sorted(history, key=lambda e: e["date"], reverse=True):
         if not event["completed"] or not event["field_complete"]:
             continue
-        person = next((p for p in event["participants"] if p["id"] == aid), None)
+        person = next((p for p in event["participants"] if p["id"] == aid and not p.get("is_team")), None)
         if person:
             entries.append((event, person))
         if len(entries) == 32:

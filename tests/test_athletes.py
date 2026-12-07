@@ -94,6 +94,22 @@ def test_golf_uses_official_finishing_status(monkeypatch, position, status, comp
     assert annotated["numeric"] == ({"Finish position": 3, "Score to par": -10} if completed else {})
 
 
+def test_golf_team_entrants_are_not_athlete_profiles(monkeypatch):
+    field = [
+        {"id": str(i), "team": {"displayName": name}, "order": i, "score": "-30"}
+        for i, name in enumerate(["Smalley/Springer", "Reitan/Ventura", "Martin/Crowe"], 1)
+    ]
+    competition = {"id": "team-event", "date": "2026-04-23T04:00Z", "competitors": field,
+                   "status": {"type": {"state": "post", "completed": True}}}
+    events = sports.parse_events({"events": [{"competitions": [competition]}]}, "pga")
+    assert len(events) == 1 and len(events[0]["participants"]) == 3
+    monkeypatch.setattr(athletes, "_cached", lambda key, load, **kwargs: load())
+    monkeypatch.setattr(sports, "_history", lambda *args: (events, None, False, None, False))
+    monkeypatch.setattr(sports, "_feed", lambda *args: (events, None, False, False))
+    assert athletes._individual_directory("pga") == []
+    assert athletes._individual_results("pga", "1") == []
+
+
 @pytest.mark.parametrize("sport", ["Baseball", "Softball"])
 def test_baseball_event_log_excludes_cumulative_rates(sport):
     stats = {"Hits": "1", "Batting Average": ".192", "OBP Pct + SLG Pct": ".630",
