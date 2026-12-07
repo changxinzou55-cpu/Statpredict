@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import awards, db, nba_ingest, nba_model as M, nba_trades, soccer
 from .live_scores import router as live_scores_router
+from .sports import router as sports_router
 from .service import NBAState, today_et
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -31,6 +32,7 @@ SESSION_URL = os.environ.get("STATPREDICT_SESSION_URL", "")
 
 app = FastAPI(title="StatPredict", docs_url=None, redoc_url=None)
 app.include_router(live_scores_router)
+app.include_router(sports_router)
 app.add_middleware(GZipMiddleware, minimum_size=800)
 
 
