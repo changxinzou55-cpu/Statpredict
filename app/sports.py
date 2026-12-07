@@ -146,9 +146,8 @@ def parse_events(payload, league):
             if mode == "field":
                 people.sort(key=lambda p: p["order"] if p["order"] is not None else 10000)
                 winners = [p["id"] for p in people if p["winner"]]
-                if done and not winners and sport == "Golf":
-                    # Feed order includes cuts and withdrawals, whose partial
-                    # round scores cannot be compared with four-round totals.
+                if done and not winners:
+                    # Scoreboards may supply final finishing order without winner flags.
                     winners = [p["id"] for p in people if p["order"] == 1]
                 outcome = winners
                 if not any(p["order"] is not None for p in people):

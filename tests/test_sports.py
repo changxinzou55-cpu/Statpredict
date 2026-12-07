@@ -66,6 +66,16 @@ def test_golf_preserves_leaderboard_order_and_skips_match_play():
     assert event["end"] == sports._timestamp("2026-01-05T00:00Z")
 
 
+def test_race_with_positions_but_no_winner_flag_uses_first_place():
+    people = [{"id": pid, "athlete": {"displayName": pid}, "order": place}
+              for pid, place in [("runner-up", 2), ("winner", 1), ("unranked", None)]]
+    race = {"id": "pocono", "date": "2026-06-14T17:00Z", "type": {"abbreviation": "Race"},
+            "status": {"type": {"state": "post", "completed": True}}, "competitors": people}
+    event, = sports.parse_events({"events": [{"competitions": [race]}]}, "nascar")
+    assert event["completed"]
+    assert event["outcome"] == ["winner"]
+
+
 def test_field_probabilities_sum_to_one_without_using_current_result():
     earlier = history()
     for event in earlier:
