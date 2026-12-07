@@ -178,6 +178,8 @@ def parse_events(payload, league):
                 "field_complete": complete_field and (mode == "field" or len(people) == 2),
                 "neutral": bool(c.get("neutralSite")), "outcome": outcome if done else [],
             }
+            if sport == "Golf" and event.get("id") and str(event["id"]) != str(c["id"]):
+                result[str(c["id"])]["tournament_id"] = str(event["id"])
     return sorted(result.values(), key=lambda e: (e["date"], e["id"]))
 
 

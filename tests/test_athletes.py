@@ -75,6 +75,25 @@ def test_pll_reads_all_players_from_league_payload():
     assert second["season_stats"] == {}
 
 
+@pytest.mark.parametrize(("position", "status", "completed", "stats"), [
+    ("T3", "F", True, {"Finish position": "T3", "Score to par": -10}),
+    ("-", "CUT", False, {}),
+    ("-", "WD", False, {}),
+])
+def test_golf_uses_official_finishing_status(monkeypatch, position, status, completed, stats):
+    monkeypatch.setattr(athletes, "_cached", lambda key, load: load())
+    monkeypatch.setattr(athletes.espn, "get", lambda *args, **kwargs: {
+        "position": {"displayName": position, "id": "4"},
+        "type": {"state": "post", "completed": completed}, "displayValue": status,
+    })
+    event = {"id": "1", "name": "Masters Tournament", "date": "2026-04-09T13:00Z"}
+    row = athletes._golf_result("pga", event, {"id": "7", "order": 4, "score": -10})
+    assert row["stats"] == stats
+    assert row["result"] == (None if completed else status)
+    annotated = athletes.performance([row])["games"][0]
+    assert annotated["numeric"] == ({"Finish position": 3, "Score to par": -10} if completed else {})
+
+
 @pytest.mark.parametrize("sport", ["Baseball", "Softball"])
 def test_baseball_event_log_excludes_cumulative_rates(sport):
     stats = {"Hits": "1", "Batting Average": ".192", "OBP Pct + SLG Pct": ".630",

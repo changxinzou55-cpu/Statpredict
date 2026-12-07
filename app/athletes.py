@@ -264,15 +264,44 @@ def _individual_directory(league):
     return _cached(f"entrants:{league}", load, ttl=3600) or []
 
 
+def _golf_result(league, event, person):
+    event_id, aid = event["id"], person["id"]
+    tournament = event.get("tournament_id", event_id)
+    path = f"{CORE}/golf/leagues/{league}/events/{tournament}/competitions/{event_id}/competitors/{aid}/status"
+
+    def load():
+        status = espn.get(path, retries=1, timeout=4)
+        position = (status.get("position") or {}).get("displayName")
+        kind = status.get("type") or {}
+        if kind.get("completed") and re.fullmatch(r"T?[1-9][0-9]*", str(position)):
+            return {"position": position}
+        return {"result": status.get("displayValue") if kind.get("state") == "post" else None}
+
+    official = _cached(f"golf-result:{league}:{event_id}:{aid}", load) or {}
+    stats = {}
+    if "position" in official:
+        stats["Finish position"] = official["position"]
+        if person["score"] is not None:
+            stats["Score to par"] = person["score"]
+    return {"event_id": event_id, **_game_row(event["date"], event["name"], official.get("result"), None, stats)}
+
+
 def _individual_results(league, aid):
     history, _, _, _, _ = sports._history(league, dt.datetime.now(sports.ET).date())
-    rows = []
+    entries = []
     for event in sorted(history, key=lambda e: e["date"], reverse=True):
         if not event["completed"] or not event["field_complete"]:
             continue
         person = next((p for p in event["participants"] if p["id"] == aid), None)
-        if not person:
-            continue
+        if person:
+            entries.append((event, person))
+        if len(entries) == 32:
+            break
+    if league in {"pga", "lpga"}:
+        return list(_pool.map(lambda entry: _golf_result(league, *entry), entries))
+
+    rows = []
+    for event, person in entries:
         stats, score = {}, None
         if league in {"atp", "wta", "ufc"}:
             other = next(p for p in event["participants"] if p["id"] != aid)
@@ -289,11 +318,7 @@ def _individual_results(league, aid):
             opponent, result = event["name"], None
             if person["order"] is not None:
                 stats["Finish position"] = person["order"]
-            if league in {"pga", "lpga"} and person["score"] is not None:
-                stats["Score to par"] = person["score"]
         rows.append({"event_id": event["id"], **_game_row(event["date"], opponent, result, score, stats)})
-        if len(rows) == 32:
-            break
     return rows
 
 
@@ -331,7 +356,7 @@ def performance(games, sport=None):
     for game in games:
         values = {}
         for key, raw in game["stats"].items():
-            value = _number(raw)
+            value = _number(str(raw).removeprefix("T") if key == "Finish position" else raw)
             if value is not None and key.lower().split(" · ")[-1] != "innings pitched":
                 numeric[key].append(value)
                 values[key] = value
