@@ -90,6 +90,17 @@ def test_field_probabilities_sum_to_one_without_using_current_result():
     assert {c["id"]: c["p"] for c in pred["chances"]} == {c["id"]: c["p"] for c in reordered["chances"]}
 
 
+def test_unranked_race_entrants_do_not_contribute_finishing_form():
+    earlier = history()
+    unranked = {"id": "c", "name": "C", "order": None}
+    target = pairing("next", "2026-01-06T12:00:00Z", state="pre")
+    target["participants"].append(unranked)
+    with_unranked = [{**e, "participants": [*e["participants"], unranked]} for e in earlier]
+    expected = sports.Forecasts("nascar", earlier).predict(target)
+    assert expected["sample"]["c"] == 0
+    assert sports.Forecasts("nascar", with_unranked).predict(target) == expected
+
+
 @pytest.fixture
 def storage(monkeypatch, tmp_path):
     c = sqlite3.connect(tmp_path / "sports.db")

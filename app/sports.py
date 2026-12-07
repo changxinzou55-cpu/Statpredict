@@ -106,9 +106,10 @@ def _participant(c):
     if not pid or not name or str(name).upper() in ("TBD", "TBA"):
         return None
     score = _number(c.get("score"))
+    order = _number(c.get("order"))
     return {"id": str(pid), "name": name, "side": c.get("homeAway"),
             "score": score, "display_score": str(c.get("score", "")),
-            "winner": bool(c.get("winner")), "order": _number(c.get("order"))}
+            "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
 
 
 def parse_events(payload, league):
@@ -292,9 +293,9 @@ class Forecasts:
     def _field(self, target, prior):
         finishes = defaultdict(list)
         for e in prior:
-            n = len(e["participants"])
-            for rank, p in enumerate(e["participants"]):
-                finishes[p["id"]].append(1 - rank / max(n - 1, 1))
+            ranked = [p for p in e["participants"] if p.get("order") is not None]
+            for rank, p in enumerate(ranked):
+                finishes[p["id"]].append(1 - rank / max(len(ranked) - 1, 1))
         people = target["participants"]
         if len(prior) < 3 or sum(bool(finishes[p["id"]]) for p in people) < len(people) * 0.5:
             return None
