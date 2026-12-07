@@ -23,6 +23,7 @@ const cache = new Map();
 const FRESH_MS = 60000;
 const BOOT = window.__BOOT__ || {};
 let builtAt = BOOT.built_at || 0;
+let footballBuiltAt = BOOT.football_built_at || 0;
 
 async function load(path) {
   const r = await fetch('api/' + path);
@@ -80,6 +81,7 @@ async function pollScores() {
   if (!scoreSync.key || scoreSync.busy || document.hidden || scoreSync.hash !== location.hash) return;
   clearTimeout(scoreSync.timer);
   const epoch = scoreSync.epoch;
+  const started = performance.now();
   scoreSync.busy = true;
   const abort = new AbortController(), deadline = setTimeout(() => abort.abort(), 9000);
   try {
@@ -100,8 +102,12 @@ async function pollScores() {
     if (epoch === scoreSync.epoch) {
       scoreSync.busy = false;
       updateIndicator();
-      const playing = Object.values(scoreSync.events).some(g => g.state === 'in');
-      scoreSync.timer = setTimeout(pollScores, scoreSync.stale ? 30000 : playing ? 15000 : 60000);
+      const games = Object.values(scoreSync.events);
+      const playing = games.some(g => g.state === 'in');
+      const pending = games.some(g => g.state === 'pre');
+      const interval = scoreSync.stale ? 15000 : playing ? 5000 : pending ? 12000 : 30000;
+      // Count from the beginning of a poll so request time doesn't add to every refresh interval.
+      scoreSync.timer = setTimeout(pollScores, Math.max(1000, interval - (performance.now() - started)));
     }
   }
 }
@@ -137,7 +143,7 @@ window.addEventListener('online', pollScores);
 function cachedApi(path) {
   const hit = cache.get(path);
   if (hit && hit.data) {
-    if (Date.now() - hit.at > FRESH_MS) request(path).then(() => rerender(path)).catch(() => {});
+    if (!hit.pending && Date.now() - hit.at > FRESH_MS) request(path).then(() => rerender(path)).catch(() => {});
     return Promise.resolve(hit.data);
   }
   return request(path);
@@ -1395,7 +1401,7 @@ async function route(quiet) {
   }
 }
 
-const EVERY = BOOT.refresh_seconds || 300;
+const EVERY = BOOT.refresh_seconds || 120;
 let refreshedAt = BOOT.refreshed_at || 0;
 function stamp(t) {
   if (t) refreshedAt = t;
@@ -1420,19 +1426,24 @@ async function footer() {
       return;
     }
     stamp(s.nba && s.nba.refreshed_at);
-    if (s.built_at && builtAt && s.built_at !== builtAt) {
-      // New data on the server: drop what we hold and redraw the page in place.
-      cache.forEach((v) => { v.at = 0; });
-      route(true);
+    const nbaChanged = s.built_at && s.built_at !== builtAt;
+    const footballChanged = s.football?.built_at && s.football.built_at !== footballBuiltAt;
+    if (nbaChanged || footballChanged) {
+      cache.forEach((v, key) => {
+        if ((nbaChanged && key.startsWith('nba/')) || (footballChanged && key.startsWith('football/'))) v.at = 0;
+      });
+      const footballPage = /^#\/football(?:[/?]|$)/.test(location.hash);
+      if (footballPage ? footballChanged : nbaChanged) route(true);
     }
     if (s.built_at) builtAt = s.built_at;
+    if (s.football?.built_at) footballBuiltAt = s.football.built_at;
   } catch { /* footer is optional */ } finally { polling = false; }
 }
-// Poll every minute; every 5 seconds while the server is catching up after a sleep.
+// Check for new model data separately from the live scoreboard.
 function tick() {
   const behind = refreshedAt && Date.now() / 1000 - refreshedAt > EVERY * 3;
   if (!document.hidden) footer();
-  setTimeout(tick, behind ? 5000 : 60000);
+  setTimeout(tick, behind ? 5000 : 20000);
 }
 if (BOOT.session_url) $('#session-link').href = BOOT.session_url;
 else $('#session-link').parentElement.hidden = true;
@@ -1449,4 +1460,4 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) foot
 window.addEventListener('online', footer);
 window.addEventListener('pageshow', (e) => { if (e.persisted) footer(); });
 if (!BOOT.day) footer();
-setTimeout(tick, refreshedAt && Date.now() / 1000 - refreshedAt > EVERY * 3 ? 3000 : 60000);
+setTimeout(tick, refreshedAt && Date.now() / 1000 - refreshedAt > EVERY * 3 ? 3000 : 20000);

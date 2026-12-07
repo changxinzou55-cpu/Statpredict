@@ -23,6 +23,7 @@ def test_scoreboard_shares_fresh_scores_and_retains_them_during_outage(monkeypat
         return json.loads(live_scores.live_scores("eng.1", day).body)
 
     first = get()
+    assert calls == [day.strftime("%Y%m%d")]
     assert first["events"]["g"]["score"] == {"home": 2, "away": 0}
     assert not first["stale"] and get() == first and len(calls) == 1
     live_scores._cache[("eng.1", day)] = (0, first)

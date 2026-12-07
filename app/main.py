@@ -25,8 +25,8 @@ log = logging.getLogger("statpredict")
 ROOT = os.path.dirname(os.path.dirname(__file__))
 STATIC = os.path.join(ROOT, "static")
 IMG_DIR = os.path.join(db.DATA_DIR, "img")
-REFRESH_SECONDS = int(os.environ.get("STATPREDICT_REFRESH_SECONDS", "300"))
-SOCCER_EVERY = 6  # refresh football every 6th cycle (30 minutes)
+REFRESH_SECONDS = int(os.environ.get("STATPREDICT_REFRESH_SECONDS", "120"))
+SOCCER_REFRESH_SECONDS = 180
 SESSION_URL = os.environ.get("STATPREDICT_SESSION_URL", "")
 
 
@@ -39,6 +39,7 @@ app.add_middleware(GZipMiddleware, minimum_size=800)
 class State:
     nba = None      # NBAState once the first build finishes
     soccer = None   # soccer.SoccerState
+    soccer_built_at = None
     error: str | None = None
     building = False
     progress = 0
@@ -66,13 +67,14 @@ def _build_nba():
 def _build_soccer():
     prev = STATE.soccer.cache if STATE.soccer else None
     STATE.soccer = soccer.SoccerState(db.conn(), cache=prev)
+    STATE.soccer_built_at = time.time()
 
 
 def _has(table: str) -> bool:
     return db.conn().execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
 
 
-def refresh_once(cycle: int = 0) -> None:
+def refresh_once() -> None:
     with _refresh_lock:
         try:
             nba_ingest.refresh()
@@ -81,47 +83,54 @@ def refresh_once(cycle: int = 0) -> None:
         except Exception as ex:
             log.exception("NBA refresh failed")
             STATE.error = f"NBA refresh failed: {ex}"
-        if cycle % SOCCER_EVERY == 0 or STATE.soccer is None:
-            try:
-                soccer.refresh()
-                _build_soccer()
-            except Exception:
-                log.exception("football refresh failed")
 
 
 def _loop():
-    db.init()
-    try:  # serve what is already stored straight away, then refresh
+    try:
         if _has("nba_player_games"):
             _build_nba()
+    except Exception:
+        log.exception("initial build failed")
+    first = True
+    while True:
+        started = time.monotonic()
+        refresh_once()
+        if first:
+            first = False
+            try:
+                if nba_ingest.backfill_shots((db.get_meta("nba_season") or 0) - 1):
+                    _build_nba()
+            except Exception:
+                log.exception("shot backfill failed")
+        time.sleep(max(5, REFRESH_SECONDS - (time.monotonic() - started)))
+
+
+def _loop_football():
+    try:
         if _has("soc_matches"):
             _build_soccer()
     except Exception:
-        log.exception("initial build failed")
-    cycle, last = 0, 0.0
+        log.exception("initial football build failed")
     while True:
-        # Wall-clock check on a short tick: after the machine wakes from sleep the data refreshes at once.
-        if time.time() - last >= REFRESH_SECONDS:
-            refresh_once(cycle)
-            last = time.time()
-            cycle += 1
-            if cycle == 1:
-                try:
-                    if nba_ingest.backfill_shots((db.get_meta("nba_season") or 0) - 1):
-                        _build_nba()
-                except Exception:
-                    log.exception("shot backfill failed")
-        time.sleep(10)
+        started = time.monotonic()
+        try:
+            if soccer.refresh():
+                _build_soccer()
+        except Exception:
+            log.exception("football refresh failed")
+        time.sleep(max(5, SOCCER_REFRESH_SECONDS - (time.monotonic() - started)))
 
 
 @app.on_event("startup")
 def _startup():
+    db.init()
     if os.environ.get("STATPREDICT_NO_REFRESH"):
-        db.init()
         _build_nba()
         _build_soccer()
         return
     threading.Thread(target=_loop, daemon=True, name="refresh").start()
+    threading.Thread(target=_loop_football, daemon=True, name="football-refresh").start()
+    threading.Thread(target=soccer.refresh_squads, daemon=True, name="football-squads").start()
 
 
 def nba() -> NBAState:
@@ -189,7 +198,9 @@ def status():
             "season": S.season, "refreshed_at": S.refreshed_at, "built_at": S.built_at,
             "games_completed": len(S.backtests), "today": today_et(),
         },
-        "football": None if STATE.soccer is None else {"refreshed_at": db.get_meta("soc_refreshed_at")},
+        "football": None if STATE.soccer is None else {
+            "refreshed_at": db.get_meta("soc_refreshed_at"), "built_at": STATE.soccer_built_at,
+        },
         "session_url": SESSION_URL, "version": asset_version(), "refresh_seconds": REFRESH_SECONDS,
     }
 
@@ -462,6 +473,7 @@ def index():
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
 
     boot = {"session_url": SESSION_URL, "version": asset_version(), "refresh_seconds": REFRESH_SECONDS}
+    boot["football_built_at"] = STATE.soccer_built_at
     if STATE.nba is not None:
         boot["day"] = day_bundle(STATE.nba, None)
         boot["refreshed_at"] = STATE.nba.refreshed_at
