@@ -178,6 +178,16 @@ def test_college_football_history_requests_distinct_regular_season_weeks(monkeyp
     assert result[3] == dt.date(2025, 8, 1)
 
 
+@pytest.mark.parametrize("dates,week", [("20261121", None), ("2026", 13)])
+def test_college_football_uses_supported_page_size_and_reports_cap(monkeypatch, storage, dates, week):
+    def feed(path, params, **kwargs):
+        assert params["limit"] == 100
+        return {"events": [{}] * 100}
+
+    monkeypatch.setattr(sports.espn, "get", feed)
+    assert sports._feed("ncaaf", dates, history=week is not None, week=week)[3]
+
+
 def test_large_feeds_use_monthly_windows_across_year_boundary(monkeypatch):
     calls = []
 

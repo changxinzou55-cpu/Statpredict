@@ -172,7 +172,7 @@ def parse_events(payload, league):
 
 
 def _feed(league, dates=None, history=False, week=None):
-    key = f"v1:{league}:{dates or 'slate'}:{week or ''}"
+    key = f"v2:{league}:{dates or 'slate'}:{week or ''}"
     c = db.conn()
     with _locks[hash(key) % len(_locks)]:
         row = c.execute("SELECT * FROM sports_feeds WHERE key=?", (key,)).fetchone()
@@ -183,7 +183,9 @@ def _feed(league, dates=None, history=False, week=None):
             return stored["events"], row["checked"], False, stored["limited"]
         if _retry_after.get(key, 0) > now:
             return stored["events"], row["checked"] if row else None, True, stored["limited"]
-        params = {"limit": 1000}
+        # College football falls back to 25 events if the limit is too large.
+        limit = 100 if league == "ncaaf" else 1000
+        params = {"limit": limit}
         if league in ("ncaam", "ncaaw", "ncaaf"):
             params["groups"] = 80 if league == "ncaaf" else 50
         if dates:
@@ -195,7 +197,7 @@ def _feed(league, dates=None, history=False, week=None):
             if not isinstance(raw.get("events"), list):
                 raise ValueError("Missing events in feed")
             events = parse_events(raw, league)
-            stored = {"events": events, "limited": len(raw["events"]) >= 1000}
+            stored = {"events": events, "limited": len(raw["events"]) >= limit}
             c.execute("INSERT OR REPLACE INTO sports_feeds VALUES(?,?,?)", (key, now, json.dumps(stored)))
             # Bound storage even when visitors browse many dates.
             c.execute("DELETE FROM sports_feeds WHERE checked < ?", (now - 14 * 86400,))
@@ -333,7 +335,7 @@ def scoreboard(league: str, day: dt.date | None = Query(default=None)):
     _init()
     selected = day or today
     history, history_checked, history_stale, start, limited = _history(league, selected)
-    slate, checked, stale, _ = _feed(league, day.strftime("%Y%m%d") if day else None)
+    slate, checked, stale, schedule_limited = _feed(league, day.strftime("%Y%m%d") if day else None)
     if day:
         slate = [e for e in slate if dt.datetime.fromtimestamp(_timestamp(e["date"]), ET).date() == day]
     all_events = {e["id"]: e for e in history}
@@ -374,6 +376,7 @@ def scoreboard(league: str, day: dt.date | None = Query(default=None)):
             "events": [output[e["id"]] for e in slate], "recent": evaluated,
             "checked_at": checked, "history_checked_at": history_checked,
             "stale": stale, "history_stale": history_stale,
+            "schedule_limited": schedule_limited,
             "history_from": start.isoformat(), "history_events": len(model.history),
             "history_limited": limited,
             "accuracy": {"saved": _accuracy([e for e in evaluated if e["source"] == "saved"]),

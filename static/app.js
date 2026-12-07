@@ -1303,6 +1303,7 @@ async function viewSportLeague(id, q, token) {
     <form class="controls sports-date"><label>Schedule date (US Eastern) <input type="date" id="sports-day" value="${esc(d.day || '')}"></label><button type="submit">Go</button><a href="#/sports/${id}">Latest schedule</a></form>
     <p class="small ${d.stale || d.history_stale ? 'warn' : 'muted'}" role="status">${d.stale ? 'Score feed delayed. ' : ''}${d.history_stale ? 'History feed delayed. ' : ''}${d.checked_at ? 'Scores checked ' + esc(dateTimeFmt(new Date(d.checked_at * 1000).toISOString())) : 'Score feed unavailable.'} · Refreshes every minute while this page is open.</p>
     <h2>${d.day ? esc(dayFmt(d.day, {month: 'short', day: 'numeric', year: 'numeric'})) : 'Latest schedule from ESPN'}</h2>
+    ${d.schedule_limited ? '<p class="small warn">The feed reached its event limit. This schedule may be partial.</p>' : ''}
     ${d.events.length ? cards(d.events) : '<p class="empty">No events supplied for this schedule. Try another date or league.</p>'}
     <h2>Prediction accuracy</h2><p class="muted small">Latest ${d.recent.length} completed events available in this feed. Historical reconstructions use earlier results and estimated finish times.</p>
     <div class="band">${accuracy(d.accuracy.saved, 'Saved pre-event picks')}${accuracy(d.accuracy.historical, 'Historical reconstructions')}</div>
