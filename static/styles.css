@@ -526,3 +526,37 @@ ul.plain li { margin: 2px 0; }
   .wrap-sm thead th, .wrap-sm .l { white-space: normal; }
 }
 @media (max-width: 380px) { .award th, .award td, .wrap-sm th, .wrap-sm td { padding-left: 5px; padding-right: 5px; } }
+
+/* motion */
+.game-status.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes grow { from { clip-path: inset(0 100% 0 0); } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(0); } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes bump { 0%, 30% { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); } }
+@media (prefers-reduced-motion: no-preference) {
+  #main.enter > * { animation: rise 0.35s ease-out backwards; }
+  #main.enter > :nth-child(2) { animation-delay: 50ms; }
+  #main.enter > :nth-child(3) { animation-delay: 100ms; }
+  #main.enter > :nth-child(n + 4) { animation-delay: 150ms; }
+  #main.enter .games > li, #main.enter .tiles > .tile, #main.enter .trade-card { animation: rise 0.4s ease-out backwards; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(2) { animation-delay: 40ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(3) { animation-delay: 80ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(4) { animation-delay: 120ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(5) { animation-delay: 160ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(6) { animation-delay: 200ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(7) { animation-delay: 240ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(8) { animation-delay: 280ms; }
+  #main.enter :is(.games > li, .tiles > .tile, .trade-card):nth-child(n + 9) { animation-delay: 320ms; }
+  #main.enter .bar, #main.enter .hb-bar i { animation: grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) 0.2s backwards; }
+  #main.enter .chart .history-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1s ease-out 0.15s forwards; }
+  #main.enter .chart :is(.history-point, .act-dot, .mk) { transform-box: fill-box; transform-origin: center; animation: pop 0.3s ease-out 0.5s backwards; }
+  #main.enter .chart .mk:nth-child(3n) { animation-delay: 0.6s; }
+  #main.enter .chart .mk:nth-child(3n + 1) { animation-delay: 0.7s; }
+  .game { transition: transform 0.18s ease-out, box-shadow 0.18s ease-out, border-color 0.18s; }
+  .game:hover { transform: translateY(-2px); }
+  .nav a { transition: color 0.15s, border-color 0.2s, background-color 0.2s; }
+  .game-status.live::before { animation: pulse 1.6s ease-out infinite; }
+  .actual-score.bump { animation: bump 1.4s ease-out; border-radius: 4px; }
+}
