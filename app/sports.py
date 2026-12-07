@@ -334,14 +334,18 @@ def scoreboard(league: str, day: dt.date | None = Query(default=None)):
         raise HTTPException(400, "Choose a date within one year of today")
     _init()
     selected = day or today
+    day_start = dt.datetime.combine(selected, dt.time.min, tzinfo=ET)
+    through = (day_start + dt.timedelta(days=1)).timestamp()
     history, history_checked, history_stale, start, limited = _history(league, selected)
     slate, checked, stale, schedule_limited = _feed(league, day.strftime("%Y%m%d") if day else None)
     if day:
-        slate = [e for e in slate if dt.datetime.fromtimestamp(_timestamp(e["date"]), ET).date() == day]
+        from_time = day_start.timestamp()
+        golf = LEAGUES[league][0] == "Golf"
+        slate = [e for e in slate if _timestamp(e["date"]) < through
+                 and (_timestamp(e["date"]) >= from_time or (golf and e["end"] >= from_time))]
     all_events = {e["id"]: e for e in history}
     all_events.update({e["id"]: e for e in slate})
     model = Forecasts(league, list(all_events.values()))
-    through = dt.datetime.combine(selected + dt.timedelta(days=1), dt.time.min, tzinfo=ET).timestamp()
     recent = sorted((e for e in all_events.values() if e["completed"] and (not day or e["end"] < through)),
                     key=lambda e: e["date"], reverse=True)[:30]
     output = {e["id"]: dict(e) for e in slate + recent}

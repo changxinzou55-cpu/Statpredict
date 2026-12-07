@@ -155,6 +155,19 @@ def test_past_date_excludes_later_results_from_accuracy(monkeypatch, storage):
     assert [event["id"] for event in result["recent"]] == ["earlier"]
 
 
+def test_golf_schedule_includes_tournament_on_final_round_day(monkeypatch, storage):
+    selected = dt.datetime.now(sports.ET).date() - dt.timedelta(days=10)
+    start = selected - dt.timedelta(days=3)
+    event = pairing("tournament", start.isoformat() + "T12:00Z")
+    event["end"] = dt.datetime.combine(selected, dt.time.min, tzinfo=sports.ET).timestamp()
+    prior = {**event, "id": "prior", "end": event["end"] - 1}
+    next_event = {**event, "id": "next", "date": (selected + dt.timedelta(days=1)).isoformat() + "T12:00Z"}
+    monkeypatch.setattr(sports, "_history", lambda *args: ([], 1000, False, start, False))
+    monkeypatch.setattr(sports, "_feed", lambda *args: ([prior, event, next_event], 1000, False, False))
+    assert [e["id"] for e in sports.scoreboard("pga", selected)["events"]] == ["tournament"]
+    assert sports.scoreboard("f1", selected)["events"] == []
+
+
 def test_accuracy_separates_no_prediction_and_handles_tied_winners():
     event = pairing("a", "2026-01-01T12:00Z")
     event["prediction"] = {"chances": [{"id": "a", "p": 0.6}, {"id": "b", "p": 0.4}]}
