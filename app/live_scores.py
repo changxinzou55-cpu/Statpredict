@@ -55,18 +55,17 @@ def live_scores(league: str, day: dt.date | None = None):
             result = old[1]
         else:
             path = "basketball/nba" if league == "nba" else "soccer/" + league
-            fmt = "%Y%m%d"
-            dates = day.strftime(fmt)
-            if league != "nba":
-                dates = (day - dt.timedelta(days=1)).strftime(fmt) + "-" + (day + dt.timedelta(days=1)).strftime(fmt)
             try:
-                data = espn.get(path + "/scoreboard", {"dates": dates, "limit": 150}, retries=1, timeout=5)
+                # ESPN's soccer scoreboard can reject date ranges even when single-date queries work.
+                data = espn.get(path + "/scoreboard", {"dates": day.strftime("%Y%m%d"), "limit": 150},
+                                retries=1, timeout=5)
                 events = _scores(data)
                 result = dict(events=events, checked_at=int(time.time()), stale=False)
-                ttl = 12 if any(g["state"] == "in" for g in events.values()) else 45
+                states = {g["state"] for g in events.values()}
+                ttl = 4 if "in" in states else 10 if "pre" in states else 30
             except (espn.EspnError, ValueError, KeyError, TypeError):
                 result = dict(old[1], stale=True) if old else dict(events={}, checked_at=None, stale=True)
-                ttl = 10
+                ttl = 8
             with _guard:
                 _cache[key] = (time.time() + ttl, result)
                 _cache.move_to_end(key)

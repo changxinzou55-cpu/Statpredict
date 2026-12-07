@@ -25,43 +25,46 @@ POS_ASSIST_PRIOR = {"F": 0.15, "M": 0.12, "D": 0.05, "G": 0.005}
 
 # ---------- ingestion ----------
 
-def sync_league(lg: str, years: list[int]) -> None:
+def sync_league(lg: str, dates: list[str], *, full: bool) -> None:
+    # Fetch before opening a write transaction so a slow feed never locks out NBA updates.
+    teams = espn.get(f"soccer/{lg}/teams", {"limit": 100}, retries=2, timeout=6) if full else None
+    boards = [espn.get(f"soccer/{lg}/scoreboard", {"dates": date, "limit": 1000 if full else 160},
+                       retries=2, timeout=6) for date in dates]
     c = db.conn()
-    data = espn.get(f"soccer/{lg}/teams", {"limit": 100})
-    for t in data["sports"][0]["leagues"][0]["teams"]:
-        t = t["team"]
-        c.execute(
-            "INSERT OR REPLACE INTO soc_teams(id,league,name,short,abbr,logo,color) VALUES(?,?,?,?,?,?,?)",
-            (t["id"], lg, t.get("displayName"), t.get("shortDisplayName"), t.get("abbreviation"),
-             (t.get("logos") or [{}])[0].get("href"), t.get("color")),
-        )
-    for y in years:
-        data = espn.get(f"soccer/{lg}/scoreboard", {"dates": str(y), "limit": 1000})
-        for e in data.get("events", []):
-            comp = e["competitions"][0]
-            home = next((x for x in comp["competitors"] if x["homeAway"] == "home"), None)
-            away = next((x for x in comp["competitors"] if x["homeAway"] == "away"), None)
-            if not home or not away:
-                continue
-            st = comp["status"]["type"]
-            done = bool(st.get("completed")) and st.get("name") == "STATUS_FULL_TIME"
-            for side in (home, away):
-                t = side["team"]
+    with c:
+        if teams is not None:
+            for t in teams["sports"][0]["leagues"][0]["teams"]:
+                t = t["team"]
                 c.execute(
-                    "INSERT OR IGNORE INTO soc_teams(id,league,name,short,abbr,logo,color) VALUES(?,?,?,?,?,?,?)",
+                    "INSERT OR REPLACE INTO soc_teams(id,league,name,short,abbr,logo,color) VALUES(?,?,?,?,?,?,?)",
                     (t["id"], lg, t.get("displayName"), t.get("shortDisplayName"), t.get("abbreviation"),
-                     t.get("logo"), t.get("color")),
+                     (t.get("logos") or [{}])[0].get("href"), t.get("color")),
                 )
-            c.execute(
-                "INSERT OR REPLACE INTO soc_matches(id,league,date,season,state,completed,status_detail,home_id,"
-                "away_id,home_goals,away_goals,venue) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                (e["id"], lg, e["date"], e["season"]["year"], st["state"], 1 if done else 0,
-                 st.get("shortDetail"), home["team"]["id"], away["team"]["id"],
-                 int(home.get("score") or 0) if st["state"] != "pre" else None,
-                 int(away.get("score") or 0) if st["state"] != "pre" else None,
-                 (comp.get("venue") or {}).get("fullName")),
-            )
-    c.commit()
+        for data in boards:
+            for e in data.get("events", []):
+                comp = e["competitions"][0]
+                home = next((x for x in comp["competitors"] if x["homeAway"] == "home"), None)
+                away = next((x for x in comp["competitors"] if x["homeAway"] == "away"), None)
+                if not home or not away:
+                    continue
+                st = comp["status"]["type"]
+                done = bool(st.get("completed")) and st.get("name") == "STATUS_FULL_TIME"
+                for side in (home, away):
+                    t = side["team"]
+                    c.execute(
+                        "INSERT OR IGNORE INTO soc_teams(id,league,name,short,abbr,logo,color) VALUES(?,?,?,?,?,?,?)",
+                        (t["id"], lg, t.get("displayName"), t.get("shortDisplayName"), t.get("abbreviation"),
+                         t.get("logo"), t.get("color")),
+                    )
+                c.execute(
+                    "INSERT OR REPLACE INTO soc_matches(id,league,date,season,state,completed,status_detail,home_id,"
+                    "away_id,home_goals,away_goals,venue) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (e["id"], lg, e["date"], e["season"]["year"], st["state"], 1 if done else 0,
+                     st.get("shortDetail"), home["team"]["id"], away["team"]["id"],
+                     int(home.get("score") or 0) if st["state"] != "pre" else None,
+                     int(away.get("score") or 0) if st["state"] != "pre" else None,
+                     (comp.get("venue") or {}).get("fullName")),
+                )
 
 
 def _stat(athlete: dict, name: str) -> float:
@@ -72,7 +75,7 @@ def _stat(athlete: dict, name: str) -> float:
     return 0.0
 
 
-def sync_squads(lg: str) -> None:
+def sync_squads(lg: str) -> bool:
     c = db.conn()
     season = c.execute("SELECT MAX(season) s FROM soc_matches WHERE league=?", (lg,)).fetchone()["s"]
     teams = [r["t"] for r in c.execute(
@@ -80,7 +83,7 @@ def sync_squads(lg: str) -> None:
 
     def one(tid):
         try:
-            return tid, espn.get(f"soccer/{lg}/teams/{tid}/roster")
+            return tid, espn.get(f"soccer/{lg}/teams/{tid}/roster", retries=2, timeout=8)
         except Exception as ex:
             log.warning("squad %s/%s failed: %s", lg, tid, ex)
             return tid, None
@@ -101,25 +104,50 @@ def sync_squads(lg: str) -> None:
                  1 if a.get("injuries") else 0),
             )
     c.commit()
+    return bool(results) and all(data for _, data in results)
 
 
-def refresh() -> None:
-    db.init()
+def refresh() -> bool:
     now = datetime.now(timezone.utc)
     years = sorted({now.year, (now + timedelta(days=30)).year})
-    for lg in LEAGUES:
+    months = sorted({(now + timedelta(days=days)).strftime("%Y%m") for days in (-10, 0, 14, 30)})
+
+    def update(lg):
         try:
-            ys = list(years)
-            if not db.get_meta(f"soc_hist_{lg}_{now.year - 1}"):
-                ys.insert(0, now.year - 1)
-            sync_league(lg, ys)
-            db.set_meta(f"soc_hist_{lg}_{now.year - 1}", True)
-            if time.time() - (db.get_meta(f"soc_squads_{lg}") or 0) > 12 * 3600:
-                sync_squads(lg)
-                db.set_meta(f"soc_squads_{lg}", time.time())
+            full = time.time() - (db.get_meta(f"soc_full_{lg}") or 0) >= 3600
+            dates = list(map(str, years)) if full else months
+            historical = f"soc_hist_{lg}_{now.year - 1}"
+            if full and not db.get_meta(historical):
+                dates.insert(0, str(now.year - 1))
+            sync_league(lg, dates, full=full)
+            if full:
+                db.set_meta(historical, True)
+                db.set_meta(f"soc_full_{lg}", time.time())
+            return True
         except Exception as ex:
             log.warning("soccer refresh %s failed: %s", lg, ex)
-    db.set_meta("soc_refreshed_at", time.time())
+            return False
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(update, LEAGUES))
+    if any(results):
+        db.set_meta("soc_refreshed_at", time.time())
+        return True
+    return False
+
+
+def refresh_squads() -> None:
+    while True:
+        for lg in LEAGUES:
+            if time.time() - (db.get_meta(f"soc_squads_{lg}") or 0) < 12 * 3600:
+                continue
+            try:
+                if sync_squads(lg):
+                    db.set_meta(f"soc_squads_{lg}", time.time())
+            except Exception as ex:
+                db.conn().rollback()
+                log.warning("soccer squads %s failed: %s", lg, ex)
+        time.sleep(15 * 60)
 
 
 # ---------- model ----------
