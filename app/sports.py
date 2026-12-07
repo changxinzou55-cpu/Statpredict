@@ -112,7 +112,10 @@ def _participant(c, tennis=False):
               "score": score, "display_score": str(c.get("score", "")),
               "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
     if tennis:
-        result["sets"] = [_number(s.get("value")) for s in c.get("linescores") or []]
+        lines = c.get("linescores") or []
+        result["sets"] = [_number(s.get("value")) for s in lines]
+        if lines and all(isinstance(s.get("winner"), bool) for s in lines):
+            result["sets_won"] = sum(s["winner"] for s in lines)
     return result
 
 
@@ -179,7 +182,7 @@ def parse_events(payload, league):
 
 
 def _feed(league, dates=None, history=False, week=None):
-    version = 3 if league in ("nascar", "atp", "wta") else 2
+    version = {"nascar": 3, "atp": 4, "wta": 4}.get(league, 2)
     key = f"v{version}:{league}:{dates or 'slate'}:{week or ''}"
     c = db.conn()
     with _locks[hash(key) % len(_locks)]:

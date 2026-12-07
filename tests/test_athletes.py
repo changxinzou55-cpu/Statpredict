@@ -40,12 +40,14 @@ def test_rugby_summary_normalizes_nested_named_stats():
     assert athletes._team_box(data, "5") == {}
 
 
-def test_individual_log_maps_tennis_sets_and_match_results(monkeypatch):
+@pytest.mark.parametrize("retired", [False, True])
+def test_individual_log_maps_tennis_sets_and_match_results(monkeypatch, retired):
+    last_set = 2 if retired else 6
     competitors = [
         {"id": "1", "athlete": {"displayName": "Sam Player"}, "winner": True,
-         "linescores": [{"value": 7}, {"value": 6}]},
+         "linescores": [{"value": 7, "winner": True}, {"value": last_set, "winner": not retired}]},
         {"id": "2", "athlete": {"displayName": "Another Player", "id": "2"},
-         "linescores": [{"value": 6}, {"value": 3}]},
+         "linescores": [{"value": 6, "winner": False}, {"value": 0 if retired else 3, "winner": False}]},
     ]
     parsed = sports.parse_events({"events": [{"competitions": [{
         "id": "event", "date": "2026-03-03T00:00Z", "competitors": competitors,
@@ -53,8 +55,8 @@ def test_individual_log_maps_tennis_sets_and_match_results(monkeypatch):
     }]}]}, "atp")
     monkeypatch.setattr(sports, "_history", lambda *args: (parsed, None, False, None, False))
     row, = athletes._individual_results("atp", "1")
-    assert row["score"] == "7–6 6–3"
-    assert row["stats"] == {"Games won": 13, "Sets won": 2, "Win": 1}
+    assert row["score"] == ("7–6 2–0" if retired else "7–6 6–3")
+    assert row["stats"] == {"Games won": 7 + last_set, "Sets won": 1 if retired else 2, "Win": 1}
 
 
 def test_pll_reads_all_players_from_league_payload():

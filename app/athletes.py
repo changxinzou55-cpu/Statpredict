@@ -274,7 +274,9 @@ def _individual_results(league, aid):
             sets, opponent_sets = person.get("sets") or [], other.get("sets") or []
             if sets and len(sets) == len(opponent_sets) and None not in sets + opponent_sets:
                 score = " ".join(f"{a:g}–{b:g}" for a, b in zip(sets, opponent_sets))
-                stats = {"Games won": sum(sets), "Sets won": sum(a > b for a, b in zip(sets, opponent_sets))}
+                stats["Games won"] = sum(sets)
+            if "sets_won" in person:
+                stats["Sets won"] = person["sets_won"]
             result = "D" if "draw" in event["outcome"] else ("W" if aid in event["outcome"] else "L")
             stats["Win"] = int(result == "W")
         else:
