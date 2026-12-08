@@ -15,6 +15,7 @@ _local = threading.local()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS athlete_feeds (key TEXT PRIMARY KEY, checked REAL, payload TEXT);
 
 CREATE TABLE IF NOT EXISTS nba_teams (
   id TEXT PRIMARY KEY, abbr TEXT, name TEXT, short TEXT, color TEXT, logo TEXT, record TEXT, standing TEXT

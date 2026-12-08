@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from urllib.parse import urlparse
@@ -14,9 +15,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import awards, db, nba_ingest, nba_model as M, nba_trades, soccer
+from . import athlete_sources, awards, db, nba_ingest, nba_model as M, nba_trades, soccer
+from .athletes import router as athletes_router
 from .live_scores import router as live_scores_router
-from .sports import router as sports_router
+from .sports import catalog as sports_catalog, router as sports_router
 from .service import NBAState, today_et
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -33,6 +35,7 @@ SESSION_URL = os.environ.get("STATPREDICT_SESSION_URL", "")
 app = FastAPI(title="StatPredict", docs_url=None, redoc_url=None)
 app.include_router(live_scores_router)
 app.include_router(sports_router)
+app.include_router(athletes_router)
 app.add_middleware(GZipMiddleware, minimum_size=800)
 
 
@@ -433,15 +436,22 @@ def football_match(mid: str):
 
 @app.get("/img")
 def img(u: str = Query(..., max_length=400)):
-    """Caches ESPN logos and headshots so the app does not depend on the viewer reaching ESPN's CDN."""
-    parsed = urlparse(u)
-    if parsed.scheme != "https" or parsed.hostname != "a.espncdn.com":
+    """Caches logos and athlete headshots from supported image feeds."""
+    try:
+        parsed = urlparse(u)
+    except ValueError:
+        raise HTTPException(400, "Invalid image URL")
+    espn_image = parsed.netloc == "a.espncdn.com"
+    pll_headshot = (parsed.netloc == athlete_sources.PLL_SITE_HOST
+                    and re.fullmatch(r"/api/pll-image/Players/\d{4}/[\w-]+\.(?:png|webp|jpg|jpeg)", parsed.path)
+                    and re.fullmatch(r"(?:v=\d+)?", parsed.query))
+    if parsed.scheme != "https" or not (espn_image or pll_headshot):
         raise HTTPException(400, "Unsupported image host")
     os.makedirs(IMG_DIR, exist_ok=True)
     path = os.path.join(IMG_DIR, hashlib.sha1(u.encode()).hexdigest())
     if not os.path.exists(path):
         try:
-            r = requests.get(u, timeout=15)
+            r = requests.get(u, timeout=15, allow_redirects=False)
         except requests.RequestException:
             raise HTTPException(502, "Image fetch failed")
         if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
@@ -468,14 +478,14 @@ app.mount("/static", NoCacheStatic(directory=STATIC), name="static")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    """One response carries the page, its styles, its script and today's data, so first paint needs no second trip."""
+    """Inline the sports directory for the landing page's first paint."""
     def read(name):
         return open(os.path.join(STATIC, name), encoding="utf-8").read()
 
-    boot = {"session_url": SESSION_URL, "version": asset_version(), "refresh_seconds": REFRESH_SECONDS}
+    boot = {"session_url": SESSION_URL, "version": asset_version(), "refresh_seconds": REFRESH_SECONDS,
+            "sports": sports_catalog()}
     boot["football_built_at"] = STATE.soccer_built_at
     if STATE.nba is not None:
-        boot["day"] = day_bundle(STATE.nba, None)
         boot["refreshed_at"] = STATE.nba.refreshed_at
         boot["built_at"] = STATE.nba.built_at
     data = json.dumps(boot, separators=(",", ":")).replace("</", "<\\/")

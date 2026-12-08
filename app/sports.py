@@ -100,7 +100,7 @@ def _timestamp(iso):
         return 0
 
 
-def _participant(c):
+def _participant(c, sport):
     person = c.get("team") or c.get("athlete") or {}
     name = person.get("displayName") or person.get("fullName") or person.get("name")
     pid = c.get("id") or person.get("id")
@@ -108,9 +108,17 @@ def _participant(c):
         return None
     score = _number(c.get("score"))
     order = _number(c.get("order"))
-    return {"id": str(pid), "name": name, "side": c.get("homeAway"),
-            "score": score, "display_score": str(c.get("score", "")),
-            "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
+    result = {"id": str(pid), "name": name, "side": c.get("homeAway"),
+              "score": score, "display_score": str(c.get("score", "")),
+              "winner": bool(c.get("winner")), "order": order if order and order > 0 else None}
+    if sport == "Tennis":
+        lines = c.get("linescores") or []
+        result["sets"] = [_number(s.get("value")) for s in lines]
+        if lines and all(isinstance(s.get("winner"), bool) for s in lines):
+            result["sets_won"] = sum(s["winner"] for s in lines)
+    elif sport == "Golf" and c.get("team") and not c.get("athlete"):
+        result["is_team"] = True
+    return result
 
 
 def parse_events(payload, league):
@@ -133,7 +141,7 @@ def parse_events(payload, league):
             if sport == "Golf" and len(c.get("competitors", [])) < 3:
                 continue
             st = (c.get("status") or event.get("status") or {}).get("type") or {}
-            people = [_participant(x) for x in c.get("competitors", [])]
+            people = [_participant(x, sport) for x in c.get("competitors", [])]
             # A partial field or a TBD opponent cannot receive a forecast.
             complete_field = all(people) and len(people) >= 2
             people = [p for p in people if p]
@@ -172,11 +180,16 @@ def parse_events(payload, league):
                 "field_complete": complete_field and (mode == "field" or len(people) == 2),
                 "neutral": bool(c.get("neutralSite")), "outcome": outcome if done else [],
             }
+            if sport == "Golf":
+                # ESPN encodes the tournament's calendar date at Eastern midnight.
+                result[str(c["id"])]["day"] = (event.get("date") or start)[:10]
+                if event.get("id") and str(event["id"]) != str(c["id"]):
+                    result[str(c["id"])]["tournament_id"] = str(event["id"])
     return sorted(result.values(), key=lambda e: (e["date"], e["id"]))
 
 
 def _feed(league, dates=None, history=False, week=None):
-    version = 3 if league == "nascar" else 2
+    version = {"nascar": 3, "atp": 4, "wta": 4, "pga": 3, "lpga": 3}.get(league, 2)
     key = f"v{version}:{league}:{dates or 'slate'}:{week or ''}"
     c = db.conn()
     with _locks[hash(key) % len(_locks)]:
